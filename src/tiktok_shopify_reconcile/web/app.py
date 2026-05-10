@@ -195,7 +195,9 @@ def _fetch_shopify_orders_browse(
         rest = [
             c
             for c in cols_all
-            if c not in omit_columns and c not in ("order_date", "order_created_at")
+            if c not in omit_columns
+            and c not in ("order_date", "order_created_at")
+            and c not in SHOPIFY_BROWSE_HIDE_COLS
         ]
         priority = (
             "payment_method",
