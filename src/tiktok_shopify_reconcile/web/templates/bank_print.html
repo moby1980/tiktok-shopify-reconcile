@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Stampa transazioni banca</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 1rem; color: #111; }
+    h1 { margin: 0 0 0.25rem; }
+    p { margin: 0 0 0.75rem; color: #444; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { border: 1px solid #ddd; padding: 0.3rem 0.45rem; text-align: left; vertical-align: top; }
+    th { background: #f0f0f2; }
+    .actions { margin-bottom: 0.75rem; }
+    @media print {
+      .actions { display: none; }
+      body { margin: 0.2in; }
+    }
+  </style>
+</head>
+<body>
+  <div class="actions">
+    <button onclick="window.print()">Stampa / Salva PDF</button>
+  </div>
+  <h1>Transazioni banca</h1>
+  <p>Generato: {{ generated_at }}{% if q %} · filtro: "{{ q }}"{% endif %}</p>
+  <table>
+    <thead>
+      <tr>
+        <th>progressivo</th>
+        <th>data_contabile</th>
+        <th>data_valuta</th>
+        <th>statement_period</th>
+        <th>description</th>
+        <th>debit</th>
+        <th>credit</th>
+        <th>riferimento_riconciliazione</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td>{{ row.progressivo }}</td>
+        <td>{{ row.data_contabile }}</td>
+        <td>{{ row.data_valuta }}</td>
+        <td>{{ row.statement_period }}</td>
+        <td>{{ row.description }}</td>
+        <td>{{ row.debit if row.debit is not none else "" }}</td>
+        <td>{{ row.credit if row.credit is not none else "" }}</td>
+        <td>{{ row.reconcile_ref }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</body>
+</html>

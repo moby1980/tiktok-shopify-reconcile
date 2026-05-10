@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Banca · TikTok–Shopify{% endblock %}
+{% block content %}
+<style>
+  .bank-toolbar { display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.75rem; }
+  .bank-input-light {
+    border:1px solid #e2e8f0;
+    background:#fafbfc;
+    color:#1a1a1a;
+    border-radius:4px;
+    padding:0.45rem 0.65rem;
+  }
+  .bank-input-light:focus {
+    outline:none;
+    border-color:#cbd5e1;
+    background:#fff;
+  }
+  .bank-btn-soft {
+    border-radius:8px;
+    padding:0.42rem 0.9rem;
+    background:#eef2f7;
+    border:1px solid #d8dee9;
+    color:#334155;
+    cursor:pointer;
+  }
+  .bank-btn-soft:hover { background:#e4e9f1; }
+  .bank-link-soft {
+    display:inline-block;
+    border:1px solid #d8dee9;
+    border-radius:8px;
+    padding:0.42rem 0.9rem;
+    text-decoration:none;
+    background:#eef2f7;
+    color:#334155;
+  }
+  .bank-link-soft:hover { background:#e4e9f1; }
+  .bank-ref-col input.bank-input-light { width:170px; max-width:170px; padding:0.35rem 0.5rem; }
+</style>
+<div class="card">
+  <h1>bank_transactions</h1>
+  <div class="bank-toolbar">
+    <form method="get" action="/browse/bank_transactions" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+      <input type="hidden" name="page" value="1" />
+      <input type="hidden" name="page_size" value="{{ page_size }}" />
+      <label for="q">Ricerca</label>
+      <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:520px;" />
+      <button type="submit" class="bank-btn-soft">Cerca</button>
+    </form>
+    <a href="/bank/print?q={{ q | urlencode }}" target="_blank" class="bank-link-soft">Stampa PDF</a>
+    <button type="submit" form="bank-refs-form" class="bank-btn-soft">Salva</button>
+  </div>
+
+  <form id="bank-refs-form" method="post" action="/bank/update-refs-bulk">
+    <input type="hidden" name="page" value="{{ page }}" />
+    <input type="hidden" name="page_size" value="{{ page_size }}" />
+    <input type="hidden" name="q" value="{{ q }}" />
+
+    <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:56px;">progressivo</th>
+            <th>data_contabile</th>
+            <th>data_valuta</th>
+            <th>statement_period</th>
+            <th>description</th>
+            <th>debit</th>
+            <th>credit</th>
+            <th>riferimento_riconciliazione</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for row in rows %}
+          <tr>
+            <td style="width:56px; white-space:nowrap;">{{ row.progressivo }}</td>
+            <td>{{ row.data_contabile }}</td>
+            <td>{{ row.data_valuta }}</td>
+            <td>{{ row.statement_period }}</td>
+            <td>{{ row.description }}</td>
+            <td>{{ row.debit if row.debit is not none else "" }}</td>
+            <td>{{ row.credit if row.credit is not none else "" }}</td>
+            <td class="bank-ref-col">
+              <input type="text" name="ref_{{ row.id }}" value="{{ row.reconcile_ref }}" class="bank-input-light" autocomplete="off" />
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </form>
+
+  <div class="pager">
+    {% if has_prev %}<a href="/browse/bank_transactions?page={{ page - 1 }}&page_size={{ page_size }}&q={{ q | urlencode }}">← Precedente</a>{% endif %}
+    {% if has_next %}<a href="/browse/bank_transactions?page={{ page + 1 }}&page_size={{ page_size }}&q={{ q | urlencode }}">Successiva →</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

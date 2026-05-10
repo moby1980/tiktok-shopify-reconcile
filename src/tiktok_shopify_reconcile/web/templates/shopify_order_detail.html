@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Ordine {{ display_name }} · Shopify{% endblock %}
+{% block content %}
+<div class="card">
+  <p class="muted"><a href="/browse/shopify_orders">← Shopify ordini</a></p>
+  <h1>Ordine {{ display_name }}</h1>
+  <p class="muted">ID Shopify: <code>{{ shopify_order_id }}</code></p>
+  <h2>Dati ordine</h2>
+  <div style="overflow-x:auto;">
+  <table>
+    <thead><tr><th>Campo</th><th>Valore</th></tr></thead>
+    <tbody>
+      {% for k, v in order_fields %}
+      <tr><td>{{ k }}</td><td>{% if v is none %}{% else %}{{ v }}{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <h2>Righe articolo</h2>
+  {% if line_columns and line_rows %}
+  <div style="overflow-x:auto;">
+  <table>
+    <thead><tr>{% for c in line_columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for row in line_rows %}
+      <tr>{% for cell in row %}<td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">Nessuna riga articolo in archivio (export legacy o ordine senza dettaglio importato).</p>
+  {% endif %}
+</div>
+{% endblock %}

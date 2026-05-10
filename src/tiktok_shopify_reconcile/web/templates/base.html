@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}TikTok–Shopify{% endblock %}</title>
+  <style>
+    :root { font-family: system-ui, sans-serif; color: #1a1a1a; background: #f6f6f8; }
+    body { margin: 0; line-height: 1.5; }
+    header { background: #111; color: #fff; padding: 0.6rem 0.85rem;
+             display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.65rem;
+             font-size: 0.8125rem; line-height: 1.35; }
+    header a { color: #9cf; text-decoration: none; white-space: nowrap; }
+    main { max-width: 1200px; margin: 0 auto; padding: 1.25rem; }
+    .card { background: #fff; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1rem;
+            box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+    th, td { border: 1px solid #ddd; padding: 0.35rem 0.5rem; text-align: left; vertical-align: top; }
+    th { background: #f0f0f2; }
+    .muted { color: #666; font-size: 0.9rem; }
+    .ok { color: #0a6; }
+    .err { color: #c12; }
+    input[type=text], input[type=file] { margin: 0.25rem 0 0.75rem; display: block; }
+    button { padding: 0.5rem 1rem; cursor: pointer; }
+    .pager { margin-top: 0.75rem; }
+    .pager a { margin-right: 0.75rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/" title="Dashboard">Home</a>
+    <a href="/upload" title="Carica file">Carica</a>
+    <span style="opacity:.45;">|</span>
+    <a href="/browse/shopify_orders" title="Ordini Shopify">SH</a>
+    <a href="/browse/shopify_order_line_items" title="Righe articolo Shopify">Righe</a>
+    <span style="opacity:.45;">|</span>
+    <a href="/browse/tiktok_order_details" title="Ordini TikTok">Ord. TT</a>
+    <a href="/browse/tiktok_payments" title="Pagamenti TikTok">Pag. TT</a>
+    <span style="opacity:.45;">|</span>
+    <a href="/browse/reconciliation_orders" title="Riconciliazione">Riconc.</a>
+    <a href="/browse/reconciliation_detail" title="Dettaglio riconciliazione e banca">Dett.</a>
+    <span style="opacity:.45;">|</span>
+    <a href="/browse/bank_transactions" title="Estratto conto">Banca</a>
+    <a href="/browse/receipts" title="Ricevute REGIVA">Ricevute</a>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

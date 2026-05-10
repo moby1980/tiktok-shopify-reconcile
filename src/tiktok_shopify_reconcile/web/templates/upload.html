@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Carica export · TikTok–Shopify{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Carica export</h1>
+  <p class="muted">CSV ordini Shopify (export dettagliato o legacy). Il workbook TikTok è <strong>opzionale</strong> (solo Shopify se ometti il file). I record già presenti nel database vengono <strong>saltati</strong>.</p>
+  <form action="/upload" method="post" enctype="multipart/form-data">
+    <label>Shopify CSV <input type="file" name="shopify" accept=".csv,text/csv" required /></label>
+    <label>TikTok XLSX (opz.) <input type="file" name="tiktok" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label>
+    <label>Foglio ordini TikTok (opz.) <input type="text" name="order_sheet" placeholder="es. Order details" /></label>
+    <label>Foglio pagamenti TikTok (opz.) <input type="text" name="payments_sheet" placeholder="es. Payments" /></label>
+    <label>Anno ordini Shopify <input type="number" name="order_year" value="0" min="0" step="1" /> <span class="muted">(<strong>0</strong> = tutti gli anni; es. <strong>2025</strong> solo quell’anno)</span></label>
+    <button type="submit">Importa</button>
+  </form>
+</div>
+{% endblock %}

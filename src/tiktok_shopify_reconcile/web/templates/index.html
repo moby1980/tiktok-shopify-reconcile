@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · TikTok–Shopify{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Dashboard</h1>
+  <p class="muted">Database: <code>{{ db_path }}</code></p>
+  {% if flash_ok %}
+  <p class="ok">Import completato. Shopify ordini: +{{ flash_si }} (saltati {{ flash_ss }}).
+    {% if flash_sli is not none %}Righe articolo Shopify: +{{ flash_sli }} (saltate {{ flash_sls }}).{% endif %}
+    TikTok ordini: +{{ flash_oi }} (saltati {{ flash_os }}).
+    TikTok pagamenti: +{{ flash_pi }} (saltati {{ flash_ps }}).</p>
+  {% endif %}
+  {% if flash_err %}
+  <p class="err">Errore import: {{ flash_err }}</p>
+  {% endif %}
+  {% if not db_exists %}
+  <p>Nessun database ancora. Vai a <a href="/upload">Carica file</a> oppure importa da CLI.</p>
+  {% else %}
+  <h2>Righe in tabella</h2>
+  <ul>
+    {% for k, v in counts.items() %}
+    <li><strong>{{ k }}</strong>: {{ v }}</li>
+    {% endfor %}
+  </ul>
+  {% if summary is not none %}
+  <h2>Riconciliazione (Shopify)</h2>
+  <table>
+    <thead><tr>{% for c in summary.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for _, row in summary.iterrows() %}
+      <tr>{% for c in summary.columns %}<td>{{ row[c] }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

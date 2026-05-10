@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Ordini Shopify{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Ordini Shopify</h1>
+  <form method="get" class="shopify-filters">
+    <label>Ordine <input type="text" name="order_q" value="{{ order_q }}" placeholder="#2393 / VS-… / ID" style="width:10rem;" /></label>
+    <label>Tot. min <input type="text" name="total_min" value="{{ total_min }}" placeholder="€" style="width:4.5rem;" inputmode="decimal" /></label>
+    <label>Tot. max <input type="text" name="total_max" value="{{ total_max }}" placeholder="€" style="width:4.5rem;" inputmode="decimal" /></label>
+    <label>Da data <input type="date" name="from_date" value="{{ from_date }}" /></label>
+    <label>A data <input type="date" name="to_date" value="{{ to_date }}" /></label>
+    <label>Righe <input type="number" name="page_size" value="{{ page_size }}" min="10" max="200" step="10" style="width:3.5rem;" /></label>
+    <button type="submit">Filtra</button>
+    {% if has_filters %}
+    <a href="/browse/shopify_orders?page_size={{ page_size }}">Azzera</a>
+    {% endif %}
+  </form>
+  <p class="muted" style="margin-top:0.75rem;">Pag. {{ page }}, {{ page_size }} righe · <a href="/browse/shopify_order_line_items">Tutte le righe articolo</a></p>
+  <style>
+    .shopify-filters { display:flex; flex-wrap:wrap; align-items:flex-end; gap:0.5rem 0.75rem; margin-bottom:0.75rem; font-size:0.8125rem; }
+    .shopify-filters label { display:flex; flex-direction:column; gap:0.15rem; }
+    .shopify-filters input { font-size:0.8125rem; padding:0.25rem 0.35rem; }
+  </style>
+  <div style="overflow-x:auto;">
+  <table style="font-size:0.8125rem;">
+    <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for oid, label, date_disp, rest in rows %}
+      <tr>
+        <td><a href="/shopify/order/{{ oid }}">{% if label is none %}#{{ oid }}{% else %}{{ label }}{% endif %}</a></td>
+        <td>{{ date_disp }}</td>
+        {% for cell in rest %}
+        <td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="pager">
+    {% if has_prev %}<a href="/browse/shopify_orders?page={{ page - 1 }}&{{ shopify_filter_qs }}">← Prec.</a>{% endif %}
+    {% if has_next %}<a href="/browse/shopify_orders?page={{ page + 1 }}&{{ shopify_filter_qs }}">Succ. →</a>{% endif %}
+  </div>
+</div>
+{% endblock %}
