@@ -24,6 +24,58 @@
     button { padding: 0.5rem 1rem; cursor: pointer; }
     .pager { margin-top: 0.75rem; }
     .pager a { margin-right: 0.75rem; }
+
+    /* Toolbar lista (Banca, Shopify, …) */
+    .bank-toolbar {
+      display: flex;
+      gap: 0.5rem;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-bottom: 0.75rem;
+    }
+    .bank-toolbar form { margin: 0; }
+    .bank-toolbar label { margin: 0; align-self: center; font-size: 0.875rem; color: #334155; }
+    .bank-toolbar input.bank-input-light,
+    .bank-toolbar select.bank-input-light {
+      margin: 0;
+      display: inline-block;
+      vertical-align: middle;
+    }
+    .bank-input-light {
+      border: 1px solid #e2e8f0;
+      background: #fafbfc;
+      color: #1a1a1a;
+      border-radius: 4px;
+      padding: 0.45rem 0.65rem;
+      font-size: 0.875rem;
+    }
+    .bank-input-light:focus {
+      outline: none;
+      border-color: #cbd5e1;
+      background: #fff;
+    }
+    .bank-btn-soft {
+      border-radius: 8px;
+      padding: 0.42rem 0.9rem;
+      background: #eef2f7;
+      border: 1px solid #d8dee9;
+      color: #334155;
+      cursor: pointer;
+      font-size: 0.875rem;
+    }
+    .bank-btn-soft:hover { background: #e4e9f1; }
+    .bank-link-soft {
+      display: inline-block;
+      border: 1px solid #d8dee9;
+      border-radius: 8px;
+      padding: 0.42rem 0.9rem;
+      text-decoration: none;
+      background: #eef2f7;
+      color: #334155;
+      font-size: 0.875rem;
+    }
+    .bank-link-soft:hover { background: #e4e9f1; }
+    .bank-ref-col input.bank-input-light { width: 170px; max-width: 170px; padding: 0.35rem 0.5rem; }
   </style>
 </head>
 <body>
