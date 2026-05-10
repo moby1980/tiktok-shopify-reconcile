@@ -1,0 +1,34 @@
+[project]
+name = "tiktok-shopify-reconcile"
+version = "0.1.0"
+description = "Import Shopify + TikTok Shop exports into SQLite and reconcile orders."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "pandas>=2.0",
+  "openpyxl>=3.1",
+  "pdfplumber>=0.11",
+  "reportlab>=4.0",
+]
+
+[project.optional-dependencies]
+web = [
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.27",
+  "python-multipart>=0.0.9",
+  "jinja2>=3.1",
+]
+
+[project.scripts]
+tiktok-shopify-import = "tiktok_shopify_reconcile.cli:main"
+tiktok-shopify-web = "tiktok_shopify_reconcile.web.__main__:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+tiktok_shopify_reconcile = ["web/templates/*.html"]

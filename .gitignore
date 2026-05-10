@@ -1,0 +1,8 @@
+.env
+.venv/
+__pycache__/
+*.db
+data/raw/*
+!data/raw/.gitkeep
+data/ricevute/*
+!data/ricevute/.gitkeep
