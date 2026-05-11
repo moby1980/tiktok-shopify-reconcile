@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Righe articolo Shopify{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Righe articolo Shopify</h1>
+  <p class="muted">Ricerca su SKU/nome riga e sull’ordine padre (ID Shopify, nome, ID TikTok dai tag, email).</p>
+  <div class="bank-toolbar">
+    <form
+      method="get"
+      action="/browse/shopify_order_line_items"
+      style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;"
+    >
+      <input type="hidden" name="page" value="1" />
+      <label for="order_q">Cerca</label>
+      <input
+        id="order_q"
+        type="text"
+        name="order_q"
+        value="{{ order_q }}"
+        placeholder="ID TikTok, ID Shopify, SKU, nome ordine…"
+        class="bank-input-light"
+        style="min-width:240px;"
+        autocomplete="off"
+      />
+      <label for="page_size">Righe</label>
+      <input
+        id="page_size"
+        type="number"
+        name="page_size"
+        value="{{ page_size }}"
+        min="10"
+        max="200"
+        step="10"
+        class="bank-input-light"
+        style="width:4.25rem;"
+      />
+      <button type="submit" class="bank-btn-soft">Filtra</button>
+    </form>
+    {% if has_filters %}
+    <a href="/browse/shopify_order_line_items?page_size={{ page_size }}" class="bank-link-soft">Azzera filtri</a>
+    {% endif %}
+    <a href="/browse/shopify_orders" class="bank-link-soft">Ordini Shopify</a>
+  </div>
+  <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          {% for cell in row %}
+          <td>
+            {% if columns[loop.index0] == 'shopify_order_id' and cell is not none %}
+            <a href="/shopify/order/{{ cell }}">{{ cell }}</a>
+            {% elif cell is none %}{% else %}{{ cell }}{% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="pager">
+    {% if has_prev %}
+    <a href="/browse/shopify_order_line_items?page={{ page - 1 }}&{{ line_filter_qs }}">← Precedente</a>
+    {% endif %}
+    {% if has_next %}
+    <a href="/browse/shopify_order_line_items?page={{ page + 1 }}&{{ line_filter_qs }}">Successiva →</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

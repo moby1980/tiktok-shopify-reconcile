@@ -76,10 +76,13 @@
       <button type="submit" class="bank-btn-soft">Filtra</button>
     </form>
     {% if has_filters %}
-    <a href="/browse/shopify_orders?page_size={{ page_size }}" class="bank-link-soft">Azzera filtri</a>
+    <a href="/browse/shopify_orders?page_size={{ page_size }}&nocookie=1" class="bank-link-soft">Azzera filtri</a>
     {% endif %}
     <a href="/browse/shopify_order_line_items" class="bank-link-soft">Righe articolo</a>
   </div>
+  {% if work_year %}
+  <p class="muted">Anno globale dalla home: <strong>{{ work_year }}</strong> (usa <em>Azzera filtri</em> per vedere tutti gli ordini senza applicarlo).</p>
+  {% endif %}
 
   <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
   <div style="overflow-x:auto;">

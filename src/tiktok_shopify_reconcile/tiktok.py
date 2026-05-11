@@ -1,10 +1,53 @@
 from __future__ import annotations
 
+import re
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import pandas as pd
 
 from tiktok_shopify_reconcile.columns import dedupe_columns, snake_case
+
+
+def _tiktok_scalar_id_to_str(val: object) -> str:
+    """Normalizza ID ordine (CSV/Excel): niente float scientifici, niente spazi."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return ""
+    if isinstance(val, bool):
+        return ""
+    if isinstance(val, (int,)):
+        return str(val)
+    if isinstance(val, float):
+        try:
+            d = Decimal(str(val))
+            if d == d.to_integral_value():
+                return format(int(d), "d")
+        except (InvalidOperation, ValueError, OverflowError):
+            pass
+        s = str(val).strip()
+        if "e" in s.lower():
+            try:
+                return format(int(Decimal(s)), "d")
+            except (InvalidOperation, ValueError, OverflowError):
+                return ""
+        return s
+    s = str(val).strip().strip('"')
+    if not s or s.lower() in ("nan", "none", "<nat>"):
+        return ""
+    s = re.sub(r"[\s\t]+", "", s)
+    if s.endswith(".0") and s[:-2].replace("-", "").isdigit():
+        s = s[:-2]
+    if re.fullmatch(r"-?\d+", s):
+        try:
+            return str(int(Decimal(s)))
+        except (InvalidOperation, ValueError):
+            return s
+    if "e" in s.lower():
+        try:
+            return format(int(Decimal(s)), "d")
+        except (InvalidOperation, ValueError, OverflowError):
+            return ""
+    return s
 
 
 def _pick_sheet(
@@ -43,6 +86,42 @@ def _pick_sheet(
             if hint.lower() in nl:
                 return n
     raise ValueError(f"Could not pick sheet from hints {hints!r}. Available: {candidates!r}")
+
+
+def _add_recon_order_date_column(orders: pd.DataFrame, *, prefer_first: tuple[str, ...] = ()) -> None:
+    """
+    Aggiunge ``recon_order_date`` (YYYY-MM-DD) per filtri browse coerenti con Shopify.
+    Combina più colonne data con ``fillna`` (es. paid_time vuoto → created_time).
+    """
+    seen: list[str] = []
+    for c in prefer_first:
+        if c and c in orders.columns and c not in seen:
+            seen.append(c)
+    for c in (
+        "paid_time",
+        "order_created_time",
+        "created_time",
+        "order_date",
+        "payment_time",
+        "creation_time",
+        "created_at",
+    ):
+        if c in orders.columns and c not in seen:
+            seen.append(c)
+    if not seen:
+        orders["recon_order_date"] = None
+        return
+    acc = pd.Series(pd.NaT, index=orders.index)
+    for c in seen:
+        d = pd.to_datetime(
+            orders[c],
+            errors="coerce",
+            utc=False,
+            dayfirst=False,
+            format="mixed",
+        )
+        acc = acc.fillna(d)
+    orders["recon_order_date"] = acc.dt.strftime("%Y-%m-%d").where(acc.notna(), None)
 
 
 def normalize_dataframe_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -180,6 +259,171 @@ def guess_payment_amount_column(df: pd.DataFrame) -> str | None:
     return None
 
 
+def _parse_amount_eur_like(val: object) -> float | None:
+    """Importi tipo ``24,90 EUR`` o ``22 EUR`` → float."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return None
+    s = str(val).strip().strip('"').replace("\t", "")
+    if not s or s.lower() in ("nan", "none"):
+        return None
+    s = (
+        s.replace("EUR", "")
+        .replace("€", "")
+        .replace(" ", "")
+        .replace(",", ".")
+    )
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def is_tiktok_seller_orders_csv(path: str | Path) -> bool:
+    """Export Seller Center «Tutti ordini» (righe SKU, date US)."""
+    path = Path(path)
+    if path.suffix.lower() != ".csv":
+        return False
+    for enc in ("utf-8", "utf-8-sig", "latin-1"):
+        try:
+            head = pd.read_csv(path, nrows=3, encoding=enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        return False
+    cols = {snake_case(str(c).strip()) for c in head.columns}
+    if "order_id" not in cols:
+        return False
+    if "paid_time" not in cols and "created_time" not in cols:
+        return False
+    return True
+
+
+def load_tiktok_seller_orders_csv(
+    path: str | Path,
+    *,
+    encoding: str | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, str, str, str | None, str | None, str | None, str | None]:
+    """
+    CSV ordini TikTok Seller (una o più righe per ``Order ID``).
+    Date in formato **US mm/dd/yyyy** (``dayfirst=False``).
+    Genera un DataFrame **pagamenti** sintetico (1 riga per ordine) da Paid Time + Order Amount.
+    """
+    path = Path(path)
+    last_err: Exception | None = None
+    raw: pd.DataFrame | None = None
+    for enc in ([encoding] if encoding else ["utf-8", "utf-8-sig", "latin-1"]):
+        if enc is None:
+            continue
+        try:
+            raw = pd.read_csv(path, encoding=enc, dtype=str, keep_default_na=False)
+            break
+        except UnicodeDecodeError as e:
+            last_err = e
+    if raw is None:
+        raise ValueError(f"Impossibile leggere il CSV TikTok (encoding): {last_err}")
+
+    raw.columns = [str(c).strip() for c in raw.columns]
+    orders = normalize_dataframe_columns(raw)
+
+    oid_col = guess_tiktok_order_id_column(orders)
+    if not oid_col:
+        raise ValueError(
+            "CSV TikTok: colonna Order ID non trovata. "
+            "Verifica che il file sia l’export ordini Seller Center."
+        )
+    orders["tiktok_order_id"] = orders[oid_col].map(_tiktok_scalar_id_to_str)
+
+    paid_col = "paid_time" if "paid_time" in orders.columns else None
+    created_col = "created_time" if "created_time" in orders.columns else None
+    amount_col = "order_amount" if "order_amount" in orders.columns else None
+
+    pay_rows: list[dict] = []
+    for oid_val, grp in orders.groupby("tiktok_order_id", sort=False):
+        dt_series = None
+        if paid_col:
+            s = pd.to_datetime(
+                grp[paid_col],
+                errors="coerce",
+                utc=False,
+                dayfirst=False,
+                format="mixed",
+            )
+            if s.notna().any():
+                dt_series = s
+        if dt_series is None or not dt_series.notna().any():
+            if created_col:
+                s2 = pd.to_datetime(
+                    grp[created_col],
+                    errors="coerce",
+                    utc=False,
+                    dayfirst=False,
+                    format="mixed",
+                )
+                if s2.notna().any():
+                    dt_series = s2
+        pay_date = None
+        if dt_series is not None and dt_series.notna().any():
+            pay_date = dt_series.max().strftime("%Y-%m-%d")
+
+        amt: float | None = None
+        if amount_col:
+            nums = [_parse_amount_eur_like(x) for x in grp[amount_col]]
+            nums = [x for x in nums if x is not None]
+            if nums:
+                amt = max(nums)
+
+        pay_rows.append(
+            {
+                "tiktok_order_id": oid_val,
+                "recon_payment_date": pay_date,
+                "recon_payment_amount": amt,
+            }
+        )
+
+    payments = pd.DataFrame(pay_rows)
+    pay_date_src = paid_col or created_col
+    pay_amt_src = amount_col
+
+    _add_recon_order_date_column(
+        orders,
+        prefer_first=tuple(x for x in (paid_col, created_col) if x),
+    )
+
+    return (
+        orders,
+        payments,
+        f"(CSV ordini Seller, {path.name})",
+        "(sintetico: 1 riga per Order ID)",
+        oid_col,
+        "tiktok_order_id",
+        pay_date_src,
+        pay_amt_src,
+    )
+
+
+def load_tiktok_income(
+    path: str | Path,
+    *,
+    order_details_sheet: str | None = None,
+    payments_sheet: str | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, str, str, str | None, str | None, str | None, str | None]:
+    """Workbook reddito TikTok (.xlsx) oppure CSV «Tutti ordini» Seller Center (.csv)."""
+    path = Path(path)
+    if path.suffix.lower() == ".csv":
+        if not is_tiktok_seller_orders_csv(path):
+            raise ValueError(
+                "CSV non riconosciuto come export ordini TikTok Seller (colonne Order ID, "
+                "Paid Time / Created Time). Per il reddito standard usa il file .xlsx."
+            )
+        return load_tiktok_seller_orders_csv(path)
+    return load_tiktok_workbook(
+        path,
+        order_details_sheet=order_details_sheet,
+        payments_sheet=payments_sheet,
+    )
+
+
 def _series_as_payment_date_text(series: pd.Series) -> pd.Series:
     dt = pd.to_datetime(series, errors="coerce", utc=False, dayfirst=False)
     out: list[str | None] = []
@@ -234,16 +478,12 @@ def load_tiktok_workbook(
     oid_payments = guess_tiktok_order_id_column(payments)
 
     if oid_orders:
-        orders["tiktok_order_id"] = (
-            orders[oid_orders].astype(str).str.replace(r"\.0$", "", regex=True).str.strip()
-        )
+        orders["tiktok_order_id"] = orders[oid_orders].map(_tiktok_scalar_id_to_str)
     else:
         orders["tiktok_order_id"] = None
 
     if oid_payments:
-        payments["tiktok_order_id"] = (
-            payments[oid_payments].astype(str).str.replace(r"\.0$", "", regex=True).str.strip()
-        )
+        payments["tiktok_order_id"] = payments[oid_payments].map(_tiktok_scalar_id_to_str)
     else:
         payments["tiktok_order_id"] = None
 
@@ -257,6 +497,8 @@ def load_tiktok_workbook(
         payments["recon_payment_amount"] = pd.to_numeric(payments[pay_amt_col], errors="coerce")
     else:
         payments["recon_payment_amount"] = None
+
+    _add_recon_order_date_column(orders)
 
     return (
         orders,

@@ -24,7 +24,7 @@ from tiktok_shopify_reconcile.shopify import (
     merge_shopify_order_frames,
 )
 from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema, rebuild_reconciliation_detail_view
-from tiktok_shopify_reconcile.tiktok import load_tiktok_workbook
+from tiktok_shopify_reconcile.tiktok import load_tiktok_income
 
 
 @dataclass
@@ -70,18 +70,23 @@ def _require_tiktok_row_hash_schema(conn: sqlite3.Connection, table: str) -> Non
 
 def run_import(
     *,
-    shopify_csv: Path | Sequence[Path],
+    shopify_csv: Path | Sequence[Path] | None = None,
     tiktok_xlsx: Path | None = None,
     db_path: Path,
     order_details_sheet: str | None = None,
     payments_sheet: str | None = None,
     shopify_order_year: int | None = None,
 ) -> ImportResult:
-    paths: list[Path] = (
-        [shopify_csv] if isinstance(shopify_csv, Path) else [Path(p) for p in shopify_csv]
-    )
-    if not paths:
-        raise ValueError("Serve almeno un file --shopify")
+    if shopify_csv is None:
+        paths: list[Path] = []
+    elif isinstance(shopify_csv, Path):
+        paths = [shopify_csv]
+    else:
+        paths = [Path(p) for p in shopify_csv]
+    if not paths and tiktok_xlsx is None:
+        raise ValueError(
+            "Serve almeno un export Shopify (--shopify) o un file TikTok (--tiktok)."
+        )
 
     order_parts: list[pd.DataFrame] = []
     line_parts: list[pd.DataFrame] = []
@@ -101,7 +106,7 @@ def run_import(
             oid_p,
             pay_date_src,
             pay_amt_src,
-        ) = load_tiktok_workbook(
+        ) = load_tiktok_income(
             tiktok_xlsx,
             order_details_sheet=order_details_sheet,
             payments_sheet=payments_sheet,
@@ -264,6 +269,7 @@ def _build_reconciliation_view(conn: sqlite3.Connection) -> None:
           s.shopify_order_id,
           s.order_name AS shopify_order_name,
           s.total_sales AS shopify_total_sales,
+          s.order_date AS order_date,
           s.tiktok_order_id AS shopify_tiktok_tag_id,
           pay.tiktok_principal_payment_date,
           pay.tiktok_principal_payment_amount,

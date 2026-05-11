@@ -3,10 +3,10 @@
 {% block content %}
 <div class="card">
   <h1>Carica export</h1>
-  <p class="muted">CSV ordini Shopify (export dettagliato o legacy). Il workbook TikTok è <strong>opzionale</strong> (solo Shopify se ometti il file). I record già presenti nel database vengono <strong>saltati</strong>.</p>
+  <p class="muted">Serve <strong>almeno uno</strong> tra Shopify (CSV ordini) e TikTok (.xlsx reddito o CSV «Tutti ordini»). L’altro è opzionale. I record già nel database vengono <strong>saltati</strong>.</p>
   <form action="/upload" method="post" enctype="multipart/form-data">
-    <label>Shopify CSV <input type="file" name="shopify" accept=".csv,text/csv" required /></label>
-    <label>TikTok XLSX (opz.) <input type="file" name="tiktok" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label>
+    <label>Shopify CSV (opz.) <input type="file" name="shopify" accept=".csv,text/csv" /></label>
+    <label>TikTok .xlsx o CSV ordini (opz.) <input type="file" name="tiktok" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" /></label>
     <label>Foglio ordini TikTok (opz.) <input type="text" name="order_sheet" placeholder="es. Order details" /></label>
     <label>Foglio pagamenti TikTok (opz.) <input type="text" name="payments_sheet" placeholder="es. Payments" /></label>
     <label>Anno ordini Shopify <input type="number" name="order_year" value="0" min="0" step="1" /> <span class="muted">(<strong>0</strong> = tutti gli anni; es. <strong>2025</strong> solo quell’anno)</span></label>

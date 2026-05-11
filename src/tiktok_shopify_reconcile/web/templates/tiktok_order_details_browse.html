@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Ordini TikTok{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Ordini TikTok</h1>
+  <div class="bank-toolbar">
+    <form
+      method="get"
+      action="/browse/tiktok_order_details"
+      style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;"
+    >
+      <input type="hidden" name="page" value="1" />
+      <label for="order_q">Cerca</label>
+      <input
+        id="order_q"
+        type="text"
+        name="order_q"
+        value="{{ order_q }}"
+        placeholder="ID TikTok, SKU, prodotto…"
+        class="bank-input-light"
+        style="min-width:200px;"
+        autocomplete="off"
+      />
+      <label for="total_min">Tot. min</label>
+      <input
+        id="total_min"
+        type="text"
+        name="total_min"
+        value="{{ total_min }}"
+        placeholder="€"
+        class="bank-input-light"
+        style="width:5rem;"
+        inputmode="decimal"
+        autocomplete="off"
+      />
+      <label for="total_max">Tot. max</label>
+      <input
+        id="total_max"
+        type="text"
+        name="total_max"
+        value="{{ total_max }}"
+        placeholder="€"
+        class="bank-input-light"
+        style="width:5rem;"
+        inputmode="decimal"
+        autocomplete="off"
+      />
+      <label for="from_date">Da data</label>
+      <input
+        id="from_date"
+        type="date"
+        name="from_date"
+        value="{{ from_date }}"
+        class="bank-input-light"
+      />
+      <label for="to_date">A data</label>
+      <input
+        id="to_date"
+        type="date"
+        name="to_date"
+        value="{{ to_date }}"
+        class="bank-input-light"
+      />
+      <label for="page_size">Righe</label>
+      <input
+        id="page_size"
+        type="number"
+        name="page_size"
+        value="{{ page_size }}"
+        min="10"
+        max="200"
+        step="10"
+        class="bank-input-light"
+        style="width:4.25rem;"
+      />
+      <button type="submit" class="bank-btn-soft">Filtra</button>
+    </form>
+    {% if has_filters %}
+    <a href="/browse/tiktok_order_details?page_size={{ page_size }}&nocookie=1" class="bank-link-soft">Azzera filtri</a>
+    {% endif %}
+    <a href="/browse/tiktok_payments" class="bank-link-soft">Pagamenti TT</a>
+  </div>
+  {% if work_year %}
+  <p class="muted">Anno globale dalla home: <strong>{{ work_year }}</strong> (usa <em>Azzera filtri</em> per vedere tutti gli ordini senza applicarlo).</p>
+  {% endif %}
+
+  <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr>
+      </thead>
+      <tbody>
+        {% for oid, label, date_disp, rest in rows %}
+        <tr>
+          <td>{% if label is none %}{{ oid }}{% else %}{{ label }}{% endif %}</td>
+          <td>{{ date_disp }}</td>
+          {% for cell in rest %}
+          <td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="pager">
+    {% if has_prev %}
+    <a href="/browse/tiktok_order_details?page={{ page - 1 }}&{{ tiktok_filter_qs }}">← Precedente</a>
+    {% endif %}
+    {% if has_next %}
+    <a href="/browse/tiktok_order_details?page={{ page + 1 }}&{{ tiktok_filter_qs }}">Successiva →</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

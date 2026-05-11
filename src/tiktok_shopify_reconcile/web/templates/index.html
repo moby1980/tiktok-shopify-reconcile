@@ -13,6 +13,30 @@
   {% if flash_err %}
   <p class="err">Errore import: {{ flash_err }}</p>
   {% endif %}
+  <div class="bank-toolbar" style="margin-bottom:1rem;">
+    <span class="muted" style="align-self:center;">Anno di lavoro (filtri liste; non il caricamento file):</span>
+    <form method="post" action="/set-work-year" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+      <label for="work_year_home">Anno</label>
+      <input
+        id="work_year_home"
+        type="number"
+        name="year"
+        value="{{ work_year_str }}"
+        min="1990"
+        max="2100"
+        class="bank-input-light"
+        style="width:5.5rem;"
+        placeholder="es. 2025"
+      />
+      <button type="submit" class="bank-btn-soft">Salva</button>
+    </form>
+    {% if work_year is not none %}
+    <form method="post" action="/set-work-year" style="margin:0;">
+      <input type="hidden" name="year" value="" />
+      <button type="submit" class="bank-link-soft">Rimuovi anno</button>
+    </form>
+    {% endif %}
+  </div>
   {% if not db_exists %}
   <p>Nessun database ancora. Vai a <a href="/upload">Carica file</a> oppure importa da CLI.</p>
   {% else %}

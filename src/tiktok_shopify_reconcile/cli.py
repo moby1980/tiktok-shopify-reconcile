@@ -21,14 +21,14 @@ def main() -> None:
         "--shopify",
         type=Path,
         action="append",
-        required=True,
-        help="Shopify orders CSV (ripetibile: es. VC_… e VS_…)",
+        default=None,
+        help="Shopify orders CSV (ripetibile: es. VC_… e VS_…). Opzionale se passi --tiktok.",
     )
     imp.add_argument(
         "--tiktok",
         type=Path,
         default=None,
-        help="TikTok income XLSX (opzionale: import solo Shopify se omesso)",
+        help="TikTok: workbook reddito .xlsx oppure CSV «Tutti ordini» Seller Center (opzionale)",
     )
     imp.add_argument(
         "--db",
@@ -146,6 +146,8 @@ def main() -> None:
 
     args = p.parse_args()
     if args.cmd == "import":
+        if not args.shopify and args.tiktok is None:
+            imp.error("Serve --shopify e/o --tiktok.")
         res = run_import(
             shopify_csv=args.shopify,
             tiktok_xlsx=args.tiktok,
