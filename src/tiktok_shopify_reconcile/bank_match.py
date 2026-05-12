@@ -17,6 +17,17 @@ class BankMatchSummary:
     ambiguous: int
     skipped_no_tiktok_payment: int
     updated_rows: int
+    # Diagnostica (stesso DB, dopo il match): perché zero o pochi abbinamenti
+    tiktok_payments_total: int = 0
+    tiktok_payments_date_amount: int = 0
+    tiktok_payments_with_order_id: int = 0
+    bank_credit_calendar_days: int = 0
+    tiktok_payment_calendar_days: int = 0
+    calendar_day_overlap: int = 0
+    skipped_invalid_bank_row: int = 0
+    skipped_no_tt_same_day_amount: int = 0
+    skipped_tt_hit_no_shopify_order: int = 0
+    matched_tt_payment_only: int = 0
 
 
 def _iso_date(val: object) -> str | None:
@@ -49,44 +60,122 @@ def _payment_amount_matches_bank_credit(
     return False
 
 
+def _tid_str(val: object) -> str | None:
+    if val is None:
+        return None
+    s = str(val).strip()
+    return s if s else None
+
+
+def _pay_pid_str(val: object) -> str | None:
+    if val is None:
+        return None
+    s = str(val).strip()
+    return s if s else None
+
+
+def _reconcile_ref_tiktok_payment_only(
+    hit_rows: list[tuple[str | None, float, str | None]],
+    *,
+    booking_iso: str,
+) -> str:
+    """Riferimento banca quando l'abbinamento è solo data+importo TikTok (senza ordine Shopify)."""
+    pids: list[str] = []
+    seen: set[str] = set()
+    for _tid, _pamt, pid in hit_rows:
+        ps = _pay_pid_str(pid)
+        if ps and ps not in seen:
+            seen.add(ps)
+            pids.append(ps)
+    if len(pids) == 1:
+        return f"TT:{pids[0]}"
+    if len(pids) > 1:
+        return "TT:" + "|".join(sorted(pids))
+    _tid0, pamt0, _ = hit_rows[0]
+    tid0 = _tid_str(_tid0)
+    if tid0:
+        return f"TT:order={tid0}"
+    return f"TT:{booking_iso}|{pamt0:.2f}"
+
+
 def run_bank_payment_match(
     db_path: Path,
     *,
     amount_tolerance: float = 0.02,
     max_commission_gap: float | None = None,
 ) -> BankMatchSummary:
-    """Parte dagli incassi banca (credit > 0): cerca in tiktok_payments stessa data contabile e importo
-    compatibile; dagli ordini TikTok collegati ricava gli shopify_order_id e aggiorna reconcile_ref
-    sulla riga banca (SH:id separati da |) e reconciliation_matches per ogni ordine."""
+    """Parte dagli incassi banca (credit > 0): cerca in ``tiktok_payments`` la **stessa data**
+    (``recon_payment_date`` = data contabile banca) e **importo** compatibile (``recon_payment_amount``).
+    Se esiste ``tiktok_order_id`` collegato a Shopify, aggiorna ``reconcile_ref`` con ``SH:…`` e
+    ``reconciliation_matches``; altrimenti imposta un riferimento ``TT:…`` (Payment ID o data+importo)."""
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     try:
         ensure_extended_schema(conn)
         now = datetime.now(timezone.utc).isoformat()
 
+        tt_cols = {r[1] for r in conn.execute("PRAGMA table_info(tiktok_payments)").fetchall()}
+        pay_pid_sql = (
+            "tiktok_payment_id"
+            if "tiktok_payment_id" in tt_cols
+            else "CAST(NULL AS TEXT) AS tiktok_payment_id"
+        )
         pay_cur = conn.execute(
-            """
-            SELECT tiktok_order_id, recon_payment_date, recon_payment_amount
+            f"""
+            SELECT tiktok_order_id, recon_payment_date, recon_payment_amount,
+                   {pay_pid_sql}
             FROM tiktok_payments
-            WHERE tiktok_order_id IS NOT NULL
-              AND TRIM(CAST(tiktok_order_id AS TEXT)) != ''
-              AND recon_payment_date IS NOT NULL
+            WHERE recon_payment_date IS NOT NULL
               AND TRIM(CAST(recon_payment_date AS TEXT)) != ''
               AND recon_payment_amount IS NOT NULL
               AND TRIM(CAST(recon_payment_amount AS TEXT)) != ''
             """
         )
-        payments_by_date: dict[str, list[tuple[str, float]]] = defaultdict(list)
+        payments_by_date: dict[str, list[tuple[str | None, float, str | None]]] = defaultdict(list)
         for prow in pay_cur.fetchall():
-            tid = str(prow["tiktok_order_id"]).strip()
+            tid = _tid_str(prow["tiktok_order_id"])
             piso = _iso_date(prow["recon_payment_date"])
-            if not piso or not tid:
+            if not piso:
                 continue
             try:
                 pamt = float(prow["recon_payment_amount"])
             except (TypeError, ValueError):
                 continue
-            payments_by_date[piso].append((tid, pamt))
+            pid = _pay_pid_str(prow["tiktok_payment_id"])
+            payments_by_date[piso].append((tid, pamt, pid))
+
+        stats = conn.execute(
+            """
+            SELECT
+              COUNT(*) AS total,
+              SUM(
+                CASE
+                  WHEN recon_payment_date IS NOT NULL
+                    AND TRIM(CAST(recon_payment_date AS TEXT)) != ''
+                    AND recon_payment_amount IS NOT NULL
+                    AND TRIM(CAST(recon_payment_amount AS TEXT)) != ''
+                  THEN 1
+                  ELSE 0
+                END
+              ) AS date_amount,
+              SUM(
+                CASE
+                  WHEN tiktok_order_id IS NOT NULL
+                    AND TRIM(CAST(tiktok_order_id AS TEXT)) != ''
+                    AND recon_payment_date IS NOT NULL
+                    AND TRIM(CAST(recon_payment_date AS TEXT)) != ''
+                    AND recon_payment_amount IS NOT NULL
+                    AND TRIM(CAST(recon_payment_amount AS TEXT)) != ''
+                  THEN 1
+                  ELSE 0
+                END
+              ) AS with_order_id
+            FROM tiktok_payments
+            """
+        ).fetchone()
+        pay_total = int(stats["total"] or 0)
+        pay_date_amount = int(stats["date_amount"] or 0)
+        pay_with_oid = int(stats["with_order_id"] or 0)
 
         bank_cur = conn.execute(
             """
@@ -98,39 +187,54 @@ def run_bank_payment_match(
         )
         bank_rows = bank_cur.fetchall()
 
-        matched = ambiguous = skipped = 0
+        matched = ambiguous = 0
+        matched_tt_only = 0
+        skipped_invalid_bank_row = 0
+        skipped_no_tt_same_day_amount = 0
+
+        bank_credit_days: set[str] = set()
+        for brow in bank_rows:
+            try:
+                cr = float(brow["credit"])
+            except (TypeError, ValueError):
+                continue
+            bis = _iso_date(brow["booking_date"])
+            if bis and cr > 0:
+                bank_credit_days.add(bis)
+        tiktok_payment_days = set(payments_by_date.keys())
+        day_overlap = len(bank_credit_days & tiktok_payment_days)
 
         for brow in bank_rows:
             bank_id = int(brow["id"])
             try:
                 credit = float(brow["credit"])
             except (TypeError, ValueError):
-                skipped += 1
+                skipped_invalid_bank_row += 1
                 continue
             biso = _iso_date(brow["booking_date"])
             if not biso:
-                skipped += 1
+                skipped_invalid_bank_row += 1
                 continue
 
             pool = payments_by_date.get(biso, [])
-            hit_rows: list[tuple[str, float]] = []
-            for tid, pamt in pool:
+            hit_rows: list[tuple[str | None, float, str | None]] = []
+            for tid, pamt, pay_pid in pool:
                 if _payment_amount_matches_bank_credit(
                     pamt,
                     credit,
                     amount_tolerance=amount_tolerance,
                     max_commission_gap=max_commission_gap,
                 ):
-                    hit_rows.append((tid, pamt))
+                    hit_rows.append((tid, pamt, pay_pid))
 
             if not hit_rows:
-                skipped += 1
+                skipped_no_tt_same_day_amount += 1
                 continue
 
             seen_tid: set[str] = set()
             tiktok_ids: list[str] = []
-            for tid, _ in hit_rows:
-                if tid not in seen_tid:
+            for tid, _, __ in hit_rows:
+                if tid and tid not in seen_tid:
                     seen_tid.add(tid)
                     tiktok_ids.append(tid)
 
@@ -151,7 +255,21 @@ def run_bank_payment_match(
                         shopify_ids.append(sid)
 
             if not shopify_ids:
-                skipped += 1
+                ref_tt = _reconcile_ref_tiktok_payment_only(hit_rows, booking_iso=biso)
+                conn.execute(
+                    """
+                    UPDATE bank_transactions
+                    SET reconcile_ref = ?
+                    WHERE id = ?
+                      AND (reconcile_ref IS NULL OR TRIM(COALESCE(reconcile_ref, '')) = '')
+                    """,
+                    (ref_tt, bank_id),
+                )
+                matched += 1
+                matched_tt_only += 1
+                n_distinct_pid = len({ps for *_, p in hit_rows if (ps := _pay_pid_str(p))})
+                if len(tiktok_ids) > 1 or len(hit_rows) > 1 or n_distinct_pid > 1:
+                    ambiguous += 1
                 continue
 
             matched += 1
@@ -291,9 +409,22 @@ def run_bank_payment_match(
     finally:
         conn.close()
 
+    skipped_total = (
+        skipped_invalid_bank_row + skipped_no_tt_same_day_amount
+    )
     return BankMatchSummary(
         matched=matched,
         ambiguous=ambiguous,
-        skipped_no_tiktok_payment=skipped,
+        skipped_no_tiktok_payment=skipped_total,
         updated_rows=len(bank_rows),
+        tiktok_payments_total=pay_total,
+        tiktok_payments_date_amount=pay_date_amount,
+        tiktok_payments_with_order_id=pay_with_oid,
+        bank_credit_calendar_days=len(bank_credit_days),
+        tiktok_payment_calendar_days=len(tiktok_payment_days),
+        calendar_day_overlap=day_overlap,
+        skipped_invalid_bank_row=skipped_invalid_bank_row,
+        skipped_no_tt_same_day_amount=skipped_no_tt_same_day_amount,
+        skipped_tt_hit_no_shopify_order=0,
+        matched_tt_payment_only=matched_tt_only,
     )

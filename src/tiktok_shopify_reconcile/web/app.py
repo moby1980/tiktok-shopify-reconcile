@@ -536,6 +536,8 @@ def _fetch_tiktok_payments_browse(
         "ID TikTok",
         "ID Shopify",
         "Ordine SH",
+        "ID pag. TT",
+        "Data avvio pag.",
         "Data pag.",
         "Importo pag.",
         "Tot. ordine",
@@ -572,20 +574,35 @@ def _fetch_tiktok_payments_browse(
         if order_search and order_search.strip():
             compact = re.sub(r"[\s\t]+", "", order_search.strip())
             qpat = _normalize_order_search_pattern(order_search)
-            w_like = (
+            w_oid_like = (
                 "REPLACE(REPLACE(CAST("
                 f"{quote_ident('tiktok_order_id')} AS TEXT), char(9), ''), ' ', '') LIKE ?"
             )
-            params.append(qpat)
+            or_parts: list[str] = [w_oid_like]
+            or_params: list[object] = [qpat]
             if compact.isdigit():
-                w_eq = (
+                w_oid_eq = (
                     "TRIM(REPLACE(REPLACE(CAST("
                     f"{quote_ident('tiktok_order_id')} AS TEXT), char(9), ''), ' ', '')) = ?"
                 )
-                where_parts.append(f"({w_like} OR {w_eq})")
-                params.append(compact)
-            else:
-                where_parts.append(w_like)
+                or_parts.append(w_oid_eq)
+                or_params.append(compact)
+            if "tiktok_payment_id" in pay_cols:
+                w_pid_like = (
+                    "REPLACE(REPLACE(CAST("
+                    f"{quote_ident('tiktok_payment_id')} AS TEXT), char(9), ''), ' ', '') LIKE ?"
+                )
+                or_parts.append(w_pid_like)
+                or_params.append(qpat)
+                if compact.isdigit():
+                    w_pid_eq = (
+                        "TRIM(REPLACE(REPLACE(CAST("
+                        f"{quote_ident('tiktok_payment_id')} AS TEXT), char(9), ''), ' ', '')) = ?"
+                    )
+                    or_parts.append(w_pid_eq)
+                    or_params.append(compact)
+            where_parts.append("(" + " OR ".join(or_parts) + ")")
+            params.extend(or_params)
         where_sql = " AND ".join(where_parts)
         date_order = ""
         if "recon_payment_date" in pay_cols:
@@ -673,6 +690,26 @@ def _fetch_tiktok_payments_browse(
                 d = _browse_datetime_cell_to_it(pay_date)
                 pay_date_disp = str(d) if d is not None else str(pay_date).strip()[:10]
 
+            pay_id_disp: object = "—"
+            if "tiktok_payment_id" in pidx:
+                raw_pid = r[pidx["tiktok_payment_id"]]
+                if raw_pid is not None and str(raw_pid).strip():
+                    pay_id_disp = str(raw_pid).strip()
+            elif "payment_id" in pidx:
+                raw_pid = r[pidx["payment_id"]]
+                if raw_pid is not None and str(raw_pid).strip():
+                    pay_id_disp = str(raw_pid).strip()
+
+            init_src = None
+            if "recon_payment_initiation_date" in pidx:
+                init_src = r[pidx["recon_payment_initiation_date"]]
+            elif "payment_initiation_date" in pidx:
+                init_src = r[pidx["payment_initiation_date"]]
+            init_disp: object = "—"
+            if init_src is not None:
+                d0 = _browse_datetime_cell_to_it(init_src)
+                init_disp = str(d0) if d0 is not None else str(init_src).strip()[:16]
+
             a = agg.get(oid, {})
             og = a.get("order_gross")
             fs = float(a.get("fee_sum") or 0.0)
@@ -739,6 +776,8 @@ def _fetch_tiktok_payments_browse(
                     oid,
                     sh_sid,
                     sh_lbl,
+                    pay_id_disp,
+                    init_disp,
                     pay_date_disp or "—",
                     round(pay_amt, 2) if pay_amt is not None else "—",
                     tot_ord,
@@ -1288,6 +1327,7 @@ def home(request: Request):
             "flash_ps": request.query_params.get("ps"),
             "flash_sli": request.query_params.get("sli"),
             "flash_sls": request.query_params.get("sls"),
+            "flash_ttp": request.query_params.get("ttp"),
             "work_year": work_year,
             "work_year_str": str(work_year) if work_year is not None else "",
         },
@@ -1330,6 +1370,10 @@ async def upload_post(
     tiktok: UploadFile | None = File(None),
     order_sheet: str | None = Form(None),
     payments_sheet: str | None = Form(None),
+    payments_date_column: str | None = Form(None),
+    payments_amount_column: str | None = Form(None),
+    payments_order_id_column: str | None = Form(None),
+    replace_tiktok_payments: str | None = Form(None),
     order_year: str | None = Form("0"),
 ):
     db = _db_path()
@@ -1367,6 +1411,7 @@ async def upload_post(
             shopify_order_year = None if y == 0 else y
         except ValueError:
             shopify_order_year = None
+        replace_tt = (replace_tiktok_payments or "").strip().lower() in ("1", "on", "true", "yes")
         try:
             res = run_import(
                 shopify_csv=shop_path,
@@ -1374,6 +1419,10 @@ async def upload_post(
                 db_path=db,
                 order_details_sheet=(order_sheet or None) if (order_sheet or "").strip() else None,
                 payments_sheet=(payments_sheet or None) if (payments_sheet or "").strip() else None,
+                payments_date_column=(payments_date_column or "").strip() or None,
+                payments_amount_column=(payments_amount_column or "").strip() or None,
+                payments_order_id_column=(payments_order_id_column or "").strip() or None,
+                replace_tiktok_payments=replace_tt,
                 shopify_order_year=shopify_order_year,
             )
         except Exception as e:
@@ -1385,6 +1434,14 @@ async def upload_post(
         f"&oi={res.tiktok_orders.inserted}&os={res.tiktok_orders.skipped}"
         f"&pi={res.tiktok_payments.inserted}&ps={res.tiktok_payments.skipped}"
     )
+    if (
+        ttk_path is not None
+        and ttk_path.suffix.lower() == ".xlsx"
+        and res.tiktok_payments.inserted == 0
+        and res.tiktok_payments.skipped > 0
+        and not replace_tt
+    ):
+        q += "&ttp=1"
     return RedirectResponse(url=f"/?{q}", status_code=303)
 
 

@@ -78,6 +78,7 @@ def run_import(
     payments_sheet: str | None = None,
     payments_date_column: str | None = None,
     payments_amount_column: str | None = None,
+    payments_order_id_column: str | None = None,
     replace_tiktok_payments: bool = False,
     shopify_order_year: int | None = None,
 ) -> ImportResult:
@@ -118,6 +119,7 @@ def run_import(
             payments_sheet=payments_sheet,
             payments_date_column=payments_date_column,
             payments_amount_column=payments_amount_column,
+            payments_order_id_column=payments_order_id_column,
         )
     else:
         tiktok_orders = pd.DataFrame()

@@ -9,6 +9,9 @@
     {% if flash_sli is not none %}Righe articolo Shopify: +{{ flash_sli }} (saltate {{ flash_sls }}).{% endif %}
     TikTok ordini: +{{ flash_oi }} (saltati {{ flash_os }}).
     TikTok pagamenti: +{{ flash_pi }} (saltati {{ flash_ps }}).</p>
+  {% if flash_ttp == "1" %}
+  <p class="muted">TikTok pagamenti: nessuna riga nuova inserita (tutte saltate: stesso <code>row_hash</code> di import precedenti). Per aggiornare colonne come Payment ID / data avvio, su <a href="/upload">Carica</a> spunta <strong>Svuota e reimporta tiktok_payments</strong> oppure da CLI usa <code>--replace-tiktok-payments</code>.</p>
+  {% endif %}
   {% endif %}
   {% if flash_err %}
   <p class="err">Errore import: {{ flash_err }}</p>

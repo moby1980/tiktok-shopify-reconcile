@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import logging
 import re
+from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import pandas as pd
 
 from tiktok_shopify_reconcile.columns import dedupe_columns, snake_case
+
+_log = logging.getLogger(__name__)
 
 
 def resolve_payments_sheet_column(df: pd.DataFrame, hint: str, *, what: str) -> str:
@@ -156,31 +160,76 @@ def guess_tiktok_order_id_column(df: pd.DataFrame) -> str | None:
     On the **Payments** sheet, *Payment ID* is not the TikTok order id — skip name
     patterns like ``payment_id`` so we do not join on the wrong key.
     """
+    if df.empty or not len(df.columns):
+        return None
+
+    def cl_of(c: object) -> str:
+        return str(c).lower().replace(" ", "_")
+
+    preferred_exact = (
+        "tiktok_order_id",
+        "order_id",
+        "orderid",
+        "main_order_id",
+        "primary_order_id",
+        "related_order_id",
+        "commerce_order_id",
+        "order_number",
+        "order_no",
+        "order_num",
+        "id_ordine",
+        "numero_ordine",
+    )
+    for name in preferred_exact:
+        for col in df.columns:
+            if cl_of(col) == name:
+                return col
+
     for col in df.columns:
-        cl = str(col).lower().replace(" ", "_")
+        cl = cl_of(col)
         if "payment" in cl and "id" in cl and "order" not in cl:
             continue
         if "tiktok" in cl and "order" in cl:
             return col
-        if cl in ("order_id", "orderid", "tiktok_order_id"):
-            return col
-        if "order" in cl and "id" in cl and "product" not in cl and "line" not in cl:
+        if "order" in cl and "id" in cl:
+            if "product" in cl or "line" in cl:
+                continue
+            if "seller" in cl or "merchant" in cl:
+                continue
             return col
 
     best_col = None
     best_score = 0.0
     for col in df.columns:
-        cl = str(col).lower().replace(" ", "_")
+        cl = cl_of(col)
+        if str(col).startswith("recon_"):
+            continue
         if "payment" in cl and "id" in cl and "order" not in cl:
+            continue
+        if cl in (
+            "payment_id",
+            "settlement_id",
+            "transaction_id",
+            "payout_id",
+            "transaction_number",
+        ):
+            continue
+        if "seller" in cl and "order" in cl:
+            continue
+        if "merchant" in cl and "order" in cl:
             continue
         s = df[col].dropna().astype(str).str.replace(r"\.0$", "", regex=True)
         if s.empty:
             continue
-        score = s.str.fullmatch(r"\d{12,}").mean()
-        if score > best_score:
-            best_score = score
+        col_best = 0.0
+        for min_digits, thresh in ((12, 0.28), (10, 0.25), (9, 0.23), (8, 0.21)):
+            score = s.str.fullmatch(rf"\d{{{min_digits},}}").mean()
+            if score >= thresh:
+                col_best = max(col_best, score)
+        if col_best > best_score:
+            best_score = col_best
             best_col = col
-    if best_score >= 0.3:
+    if best_score > 0:
         return best_col
     return None
 
@@ -194,7 +243,14 @@ def guess_payment_date_column(df: pd.DataFrame) -> str | None:
     """
     best_col, best_score = None, 0.0
     for col in df.columns:
-        if col in ("tiktok_order_id", "row_hash", "recon_payment_date", "recon_payment_amount"):
+        if col in (
+            "tiktok_order_id",
+            "row_hash",
+            "recon_payment_date",
+            "recon_payment_amount",
+            "tiktok_payment_id",
+            "recon_payment_initiation_date",
+        ):
             continue
         cl = str(col).lower()
         name = 0.0
@@ -227,7 +283,9 @@ def guess_payment_date_column(df: pd.DataFrame) -> str | None:
         if sample.empty:
             continue
         head = sample.head(min(400, len(sample)))
-        parsed = pd.to_datetime(head, errors="coerce", utc=False, dayfirst=False)
+        parsed = pd.to_datetime(
+            head, errors="coerce", utc=False, dayfirst=False, format="mixed"
+        )
         parse_ratio = float(parsed.notna().mean()) if len(head) else 0.0
         score = name + parse_ratio * 4.0
         if score > best_score:
@@ -241,7 +299,14 @@ def guess_payment_amount_column(df: pd.DataFrame) -> str | None:
     """Pick a likely paid / settlement amount column on the payments sheet."""
     best_col, best_score = None, 0.0
     for col in df.columns:
-        if col in ("tiktok_order_id", "row_hash", "recon_payment_date", "recon_payment_amount"):
+        if col in (
+            "tiktok_order_id",
+            "row_hash",
+            "recon_payment_date",
+            "recon_payment_amount",
+            "tiktok_payment_id",
+            "recon_payment_initiation_date",
+        ):
             continue
         cl = str(col).lower()
         name = 0.0
@@ -428,15 +493,16 @@ def load_tiktok_income(
     payments_sheet: str | None = None,
     payments_date_column: str | None = None,
     payments_amount_column: str | None = None,
+    payments_order_id_column: str | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, str, str, str | None, str | None, str | None, str | None]:
     """Workbook reddito TikTok (.xlsx) oppure CSV «Tutti ordini» Seller Center (.csv)."""
     path = Path(path)
     if path.suffix.lower() == ".csv":
-        if payments_date_column or payments_amount_column:
+        if payments_date_column or payments_amount_column or payments_order_id_column:
             raise ValueError(
                 "Con export CSV ordini TikTok non c'è foglio Payments: non usare "
-                "--payments-date-column / --payments-amount-column "
-                "(recon_payment_date è sintetica da Paid time / Created time)."
+                "--payments-date-column / --payments-amount-column / --payments-order-id-column "
+                "(recon_payment_date è sintetica da Paid time / Created time; Order ID viene dal CSV)."
             )
         if not is_tiktok_seller_orders_csv(path):
             raise ValueError(
@@ -450,11 +516,14 @@ def load_tiktok_income(
         payments_sheet=payments_sheet,
         payments_date_column=payments_date_column,
         payments_amount_column=payments_amount_column,
+        payments_order_id_column=payments_order_id_column,
     )
 
 
 def _series_as_payment_date_text(series: pd.Series) -> pd.Series:
-    dt = pd.to_datetime(series, errors="coerce", utc=False, dayfirst=False)
+    dt = pd.to_datetime(
+        series, errors="coerce", utc=False, dayfirst=False, format="mixed"
+    )
     out: list[str | None] = []
     for i in range(len(series)):
         d = dt.iloc[i]
@@ -470,6 +539,134 @@ def _series_as_payment_date_text(series: pd.Series) -> pd.Series:
     return pd.Series(out, index=series.index, dtype=object)
 
 
+def _compact_header_label(label: object) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(label).lower())
+
+
+def _raw_header_is_payment_initiation_date(raw: object) -> bool:
+    s = str(raw).strip().lower()
+    c = _compact_header_label(raw)
+    if "completion" in s or "completamento" in s:
+        return False
+    if "paymentinitiation" in c or "initiationdate" in c or "datainiziopagamento" in c:
+        return True
+    if "initiation" in s and "date" in s:
+        return True
+    if "avvio" in s and "pag" in s and ("data" in s or "date" in s):
+        return True
+    return False
+
+
+def _raw_header_is_payment_platform_id(raw: object) -> bool:
+    s = str(raw).strip().lower()
+    c = _compact_header_label(raw)
+    if "tiktok" in s and "order" in s:
+        return False
+    if "order" in s and "id" in s and "payment" not in s:
+        return False
+    if c == "paymentid" or c.endswith("paymentid"):
+        return True
+    if "payment" in s and " id" in s:
+        return True
+    return False
+
+
+def _attach_tiktok_payments_sheet_columns(
+    payments: pd.DataFrame,
+    sheet_raw_headers: Sequence[object],
+    sheet_norm_columns: Sequence[str],
+) -> None:
+    """
+    Copia in colonne stabili: ID pagamento piattaforma (``tiktok_payment_id``),
+    data avvio (``recon_payment_initiation_date``).
+
+    ``sheet_raw_headers`` / ``sheet_norm_columns`` devono essere le intestazioni Excel
+    e i nomi colonna **subito dopo** ``normalize_dataframe_columns`` (stesso ordine e
+    stessa lunghezza), *prima* di aggiungere ``tiktok_order_id`` / ``recon_*``.
+    """
+    if payments.empty:
+        return
+    skip = frozenset(
+        {
+            "row_hash",
+            "imported_at",
+            "recon_payment_date",
+            "recon_payment_amount",
+            "tiktok_order_id",
+        }
+    )
+
+    src_init: str | None = None
+    src_pid: str | None = None
+    raw_list = [str(x) for x in sheet_raw_headers]
+    norm_list = [str(x) for x in sheet_norm_columns]
+    if len(raw_list) == len(norm_list) and raw_list:
+        for raw_e, norm_c in zip(raw_list, norm_list, strict=True):
+            if src_init is None and _raw_header_is_payment_initiation_date(raw_e):
+                src_init = norm_c
+            if src_pid is None and _raw_header_is_payment_platform_id(raw_e):
+                src_pid = norm_c
+    elif raw_list or norm_list:
+        _log.warning(
+            "TikTok Payments: allineamento foglio — raw %d colonne vs normalizzate %d "
+            "(attesi uguali subito dopo normalize). Match intestazioni Excel disattivato.",
+            len(raw_list),
+            len(norm_list),
+        )
+
+    if src_init is None:
+        for c in payments.columns:
+            if c in skip or str(c).startswith("recon_"):
+                continue
+            cl = str(c).lower()
+            if "completion" in cl:
+                continue
+            if ("initiation" in cl and "date" in cl) or (
+                "avvio" in cl and ("pag" in cl or "payment" in cl) and "date" in cl
+            ):
+                src_init = c
+                break
+
+    if src_pid is None and "payment_id" in payments.columns:
+        src_pid = "payment_id"
+    if src_pid is None:
+        for c in payments.columns:
+            if c in skip or str(c).startswith("recon_"):
+                continue
+            cl = str(c).lower().replace(" ", "_")
+            if cl == "payment_id":
+                src_pid = c
+                break
+            if "payment" in cl and "id" in cl and "order" not in cl:
+                src_pid = c
+                break
+
+    if src_init:
+        payments["recon_payment_initiation_date"] = _series_as_payment_date_text(payments[src_init])
+    else:
+        payments["recon_payment_initiation_date"] = pd.Series(
+            pd.NA, index=payments.index, dtype=object
+        )
+        _log.warning(
+            "TikTok Payments: colonna «Payment initiation date» non trovata. "
+            "Intestazioni raw (prime 30): %s | Colonne normalizzate: %s",
+            raw_list[:30],
+            list(payments.columns),
+        )
+
+    if src_pid:
+        raw = payments[src_pid].map(_tiktok_scalar_id_to_str)
+        payments["tiktok_payment_id"] = raw.where(raw != "", None)
+    else:
+        payments["tiktok_payment_id"] = pd.Series(pd.NA, index=payments.index, dtype=object)
+        _log.warning(
+            "TikTok Payments: colonna «Payment ID» non trovata. "
+            "Intestazioni raw (prime 30): %s | Colonne normalizzate: %s",
+            raw_list[:30],
+            list(payments.columns),
+        )
+
+
 def load_tiktok_workbook(
     path: str | Path,
     *,
@@ -477,6 +674,7 @@ def load_tiktok_workbook(
     payments_sheet: str | None = None,
     payments_date_column: str | None = None,
     payments_amount_column: str | None = None,
+    payments_order_id_column: str | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, str, str, str | None, str | None, str | None, str | None]:
     xls = pd.ExcelFile(path)
     names = list(xls.sheet_names)
@@ -504,9 +702,18 @@ def load_tiktok_workbook(
 
     orders = normalize_dataframe_columns(orders_raw)
     payments = normalize_dataframe_columns(payments_raw)
+    payments_sheet_raw_headers = list(payments_raw.columns)
+    payments_sheet_norm_columns = list(payments.columns)
 
     oid_orders = guess_tiktok_order_id_column(orders)
-    oid_payments = guess_tiktok_order_id_column(payments)
+    if payments_order_id_column:
+        oid_payments = resolve_payments_sheet_column(
+            payments,
+            payments_order_id_column,
+            what="Order ID TikTok nel foglio Payments (→ tiktok_order_id)",
+        )
+    else:
+        oid_payments = guess_tiktok_order_id_column(payments)
 
     if oid_orders:
         orders["tiktok_order_id"] = orders[oid_orders].map(_tiktok_scalar_id_to_str)
@@ -517,6 +724,12 @@ def load_tiktok_workbook(
         payments["tiktok_order_id"] = payments[oid_payments].map(_tiktok_scalar_id_to_str)
     else:
         payments["tiktok_order_id"] = None
+    if len(payments.index) > 0 and oid_payments is None:
+        _log.warning(
+            "TikTok Payments: colonna Order ID non rilevata; tiktok_order_id resterà vuoto "
+            "(match-banca e join Shopify non funzionano). Colonne: %s",
+            ", ".join(map(str, payments.columns)),
+        )
 
     pay_date_col = (
         resolve_payments_sheet_column(
@@ -557,6 +770,12 @@ def load_tiktok_workbook(
         payments["recon_payment_amount"] = pd.to_numeric(payments[pay_amt_col], errors="coerce")
     else:
         payments["recon_payment_amount"] = None
+
+    _attach_tiktok_payments_sheet_columns(
+        payments,
+        payments_sheet_raw_headers,
+        payments_sheet_norm_columns,
+    )
 
     _add_recon_order_date_column(orders)
 

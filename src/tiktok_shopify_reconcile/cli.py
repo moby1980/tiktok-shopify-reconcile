@@ -64,6 +64,17 @@ def main() -> None:
         help="Solo .xlsx: intestazione colonna importo nel foglio Payments (se l'euristica sbaglia)",
     )
     imp.add_argument(
+        "--payments-order-id-column",
+        default=None,
+        metavar="HEADER",
+        help='Solo .xlsx: intestazione colonna Order ID nel foglio Payments (es. "Order ID") se non rilevata',
+    )
+    imp.add_argument(
+        "--replace-tiktok-payments",
+        action="store_true",
+        help="Prima dell'import: svuota tiktok_payments (serve --tiktok; poi re-inserisce dal file)",
+    )
+    imp.add_argument(
         "--shopify-order-year",
         type=int,
         default=0,
@@ -82,6 +93,22 @@ def main() -> None:
 
     ls = sub.add_parser("list-sheets", help="List sheet names in a TikTok workbook")
     ls.add_argument("--tiktok", type=Path, required=True, help="TikTok income XLSX")
+
+    cttp = sub.add_parser(
+        "clear-tiktok-payments",
+        help="Svuota la tabella tiktok_payments e rigenera le viste di riconciliazione",
+    )
+    cttp.add_argument(
+        "--db",
+        type=Path,
+        default=Path("data") / "reconcile.db",
+        help="SQLite database path",
+    )
+    cttp.add_argument(
+        "--yes",
+        action="store_true",
+        help="Conferma (obbligatorio)",
+    )
 
     bk = sub.add_parser("import-bank", help="Import estratto conto PDF (Banca Sella)")
     bk.add_argument("--pdf", type=Path, required=True)
@@ -173,6 +200,8 @@ def main() -> None:
             payments_sheet=args.payments_sheet,
             payments_date_column=(args.payments_date_column or "").strip() or None,
             payments_amount_column=(args.payments_amount_column or "").strip() or None,
+            payments_order_id_column=(args.payments_order_id_column or "").strip() or None,
+            replace_tiktok_payments=bool(args.replace_tiktok_payments),
             shopify_order_year=None if args.shopify_order_year == 0 else args.shopify_order_year,
         )
         print(f"OK: {res.db_path.resolve()}")
@@ -190,6 +219,18 @@ def main() -> None:
         print(
             f"TikTok pagamenti: inseriti {res.tiktok_payments.inserted}, saltati {res.tiktok_payments.skipped}"
         )
+        if (
+            args.tiktok
+            and args.tiktok.suffix.lower() == ".xlsx"
+            and res.tiktok_payments.inserted == 0
+            and res.tiktok_payments.skipped > 0
+            and not args.replace_tiktok_payments
+        ):
+            print(
+                "Nota: nessun pagamento TikTok inserito (tutti saltati: stesso row_hash di import passati). "
+                "Per rigenerare le righe con colonne aggiornate (Payment ID, initiation, ecc.) usa "
+                "`--replace-tiktok-payments` oppure prima `clear-tiktok-payments --yes`."
+            )
         print(reconciliation_summary(args.db).to_string(index=False))
     elif args.cmd == "report":
         print(reconciliation_summary(args.db).to_string(index=False))
@@ -197,6 +238,15 @@ def main() -> None:
         xls = pd.ExcelFile(args.tiktok)
         for name in xls.sheet_names:
             print(name)
+    elif args.cmd == "clear-tiktok-payments":
+        if not args.yes:
+            print(
+                "Riuso: tiktok-shopify-import clear-tiktok-payments --db data\\reconcile.db --yes\n"
+                "Svuota tiktok_payments e rigenera le viste reconciliation_orders / reconciliation_detail."
+            )
+            raise SystemExit(2)
+        n = clear_tiktok_payments_data(args.db)
+        print(f"OK: eliminate {n} righe da tiktok_payments; viste riconciliazione aggiornate.")
     elif args.cmd == "import-bank":
         r = import_bank_pdf(
             pdf_path=args.pdf,
@@ -213,10 +263,41 @@ def main() -> None:
             max_commission_gap=args.max_gap,
         )
         print(
-            f"Incassi banca abbinati: {s.matched}, con più ordini TikTok sullo stesso incasso: {s.ambiguous}, "
-            f"incassi senza match pagamento/Shopify: {s.skipped_no_tiktok_payment}, "
+            f"Incassi banca con riferimento impostato: {s.matched} "
+            f"(di cui solo TikTok data+importo, senza SH: {s.matched_tt_payment_only}), "
+            f"ambigui (più candidati): {s.ambiguous}, "
+            f"incassi senza abbinamento TikTok (data+importo): {s.skipped_no_tiktok_payment}, "
             f"movimenti in entrata valutati: {s.updated_rows}"
         )
+        print(
+            f"Diagnostica: tiktok_payments nel DB: {s.tiktok_payments_total}, "
+            f"righe con data+importo pagamento (indice match banca): {s.tiktok_payments_date_amount}; "
+            f"di queste con anche tiktok_order_id (per collegare SH): {s.tiktok_payments_with_order_id}. "
+            f"Giorni con incasso banca: {s.bank_credit_calendar_days}, "
+            f"giorni con almeno un pagamento TikTok (data+importo): {s.tiktok_payment_calendar_days}, "
+            f"intersezione calendario: {s.calendar_day_overlap}."
+        )
+        print(
+            "Motivi mancato abbinamento su incassi: "
+            f"riga banca senza data/importo validi: {s.skipped_invalid_bank_row}; "
+            f"nessun pagamento TikTok con stessa data contabile e importo compatibile: {s.skipped_no_tt_same_day_amount}."
+        )
+        if s.tiktok_payments_date_amount == 0 and s.tiktok_payments_total > 0:
+            print(
+                "Suggerimento: nessuna riga tiktok_payments ha sia recon_payment_date sia recon_payment_amount. "
+                "Verifica il foglio Payments e `--payments-date-column` / `--payments-amount-column`, "
+                "poi reimporta con `--replace-tiktok-payments` se le righe erano già in DB."
+            )
+        elif s.tiktok_payments_with_order_id == 0 and s.tiktok_payments_date_amount > 0:
+            print(
+                "Nota: i match useranno solo data+importo; reconcile_ref sarà TT:… (Payment ID o data|importo) "
+                "finché non importi la colonna Order ID su tiktok_payments per collegare gli ordini Shopify (SH:…)."
+            )
+        elif s.calendar_day_overlap == 0 and s.bank_credit_calendar_days and s.tiktok_payment_calendar_days:
+            print(
+                "Suggerimento: nessun giorno in comune tra data contabile banca e date pagamento TikTok nel DB "
+                "(periodi diversi o date da colonne sbagliate). Verifica `--payments-date-column` e il foglio importato."
+            )
     elif args.cmd == "receipt":
         out = create_receipt_for_shopify_order(
             db_path=args.db,
