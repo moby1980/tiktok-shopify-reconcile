@@ -11,6 +11,7 @@ import pandas as pd
 from tiktok_shopify_reconcile.database import (
     DedupeStats,
     clear_shopify_tables,
+    clear_tiktok_payments,
     ensure_import_meta_columns,
     ensure_tiktok_stub_tables,
     import_shopify_deduped,
@@ -75,6 +76,9 @@ def run_import(
     db_path: Path,
     order_details_sheet: str | None = None,
     payments_sheet: str | None = None,
+    payments_date_column: str | None = None,
+    payments_amount_column: str | None = None,
+    replace_tiktok_payments: bool = False,
     shopify_order_year: int | None = None,
 ) -> ImportResult:
     if shopify_csv is None:
@@ -87,6 +91,8 @@ def run_import(
         raise ValueError(
             "Serve almeno un export Shopify (--shopify) o un file TikTok (--tiktok)."
         )
+    if replace_tiktok_payments and tiktok_xlsx is None:
+        raise ValueError("replace_tiktok_payments richiede un file TikTok (--tiktok).")
 
     order_parts: list[pd.DataFrame] = []
     line_parts: list[pd.DataFrame] = []
@@ -110,6 +116,8 @@ def run_import(
             tiktok_xlsx,
             order_details_sheet=order_details_sheet,
             payments_sheet=payments_sheet,
+            payments_date_column=payments_date_column,
+            payments_amount_column=payments_amount_column,
         )
     else:
         tiktok_orders = pd.DataFrame()
@@ -124,6 +132,8 @@ def run_import(
         if tiktok_xlsx is not None:
             _require_tiktok_row_hash_schema(conn, "tiktok_order_details")
             _require_tiktok_row_hash_schema(conn, "tiktok_payments")
+            if replace_tiktok_payments:
+                clear_tiktok_payments(conn)
         else:
             ensure_tiktok_stub_tables(conn)
 
@@ -199,6 +209,23 @@ def clear_shopify_data(db_path: Path) -> tuple[int, int]:
     finally:
         conn.close()
     return (n_lines, n_orders)
+
+
+def clear_tiktok_payments_data(db_path: Path) -> int:
+    """
+    Svuota ``tiktok_payments`` e ricostruisce le viste di riconciliazione.
+    Restituisce il numero di righe eliminate.
+    """
+    conn = sqlite3.connect(db_path)
+    try:
+        ensure_extended_schema(conn)
+        n = clear_tiktok_payments(conn)
+        _build_reconciliation_view(conn)
+        rebuild_reconciliation_detail_view(conn)
+        conn.commit()
+    finally:
+        conn.close()
+    return n
 
 
 def _tiktok_payments_columns(conn: sqlite3.Connection) -> set[str]:

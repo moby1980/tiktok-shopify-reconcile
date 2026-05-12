@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 import tempfile
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from tiktok_shopify_reconcile.pipeline import (
     table_counts,
 )
 from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema
+from tiktok_shopify_reconcile.tiktok import _parse_amount_eur_like
 
 PKG_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(PKG_DIR / "templates"))
@@ -71,6 +73,34 @@ def _normalize_order_search_pattern(order_search: str) -> str:
     """Rimuove spazi/tab per match affidabile su ID lunghi (TikTok, Shopify, tag)."""
     compact = re.sub(r"[\s\t]+", "", order_search.strip())
     return f"%{compact}%"
+
+
+def _shopify_order_ids_from_reconcile_ref(ref: object) -> list[int]:
+    """Riferimenti `SH:<id>` separati da `|` (stesso incasso banca, più ordini Shopify)."""
+    if ref is None:
+        return []
+    s = str(ref).strip()
+    if not s:
+        return []
+    out: list[int] = []
+    for part in s.split("|"):
+        p = part.strip()
+        if len(p) < 4 or p[:3].upper() != "SH:":
+            continue
+        tail = p[3:].strip()
+        if not tail.isdigit():
+            continue
+        try:
+            out.append(int(tail))
+        except ValueError:
+            continue
+    return out
+
+
+def _shopify_order_id_from_reconcile_ref(ref: object) -> int | None:
+    """Primo segmento `SH:<id>` (match banca); per più ordini usare `_shopify_order_ids_from_reconcile_ref`."""
+    ids = _shopify_order_ids_from_reconcile_ref(ref)
+    return ids[0] if ids else None
 
 
 # Campi Shopify salvati con ora/timezone (CSV / ISO): in UI solo gg/mm/aaaa.
@@ -397,6 +427,329 @@ def _fetch_tiktok_orders_browse(
         header_rest = [_tiktok_browse_col_label(c) for c in rest]
         header = ["ID ordine", "Data"] + header_rest
         return header, out, has_next
+    finally:
+        conn.close()
+
+
+TIKTOK_ORDER_FEE_COL_CANDIDATES: frozenset[str] = frozenset(
+    {
+        "platform_commission",
+        "platform_commission_amount",
+        "seller_commission",
+        "affiliate_commission",
+        "affiliate_commission_amount",
+        "shipping_fee",
+        "shipping_fee_amount",
+        "dynamic_fee",
+        "sfp_service_fee",
+        "bonus_service_fee",
+        "product_tax",
+        "tax_amount",
+        "taxes",
+        "transaction_fee",
+        "payment_fee",
+        "service_fee",
+    }
+)
+
+TIKTOK_ORDER_AMOUNT_COL_CANDIDATES: tuple[str, ...] = (
+    "order_amount",
+    "total_amount",
+    "subtotal",
+    "seller_price",
+)
+
+
+def _tiktok_pick_order_amount_and_fee_cols(order_cols: set[str]) -> tuple[str | None, list[str]]:
+    amt = None
+    for c in TIKTOK_ORDER_AMOUNT_COL_CANDIDATES:
+        if c in order_cols:
+            amt = c
+            break
+    fees = sorted(TIKTOK_ORDER_FEE_COL_CANDIDATES & order_cols)
+    return amt, fees
+
+
+def _aggregate_tiktok_order_economics(
+    detail_rows: list[tuple],
+    detail_cols: list[str],
+    *,
+    amount_col: str | None,
+    fee_cols: list[str],
+) -> dict[str, dict[str, object]]:
+    """
+    Per ``tiktok_order_id``: max importo ordine, fee (max per tipo di colonna poi somma), n. righe.
+    Le fee duplicate su più SKU usano il massimo per colonna per ridurre il doppio conteggio.
+    """
+    idx = {c: i for i, c in enumerate(detail_cols)}
+    if "tiktok_order_id" not in idx:
+        return {}
+    by_oid: dict[str, list[tuple]] = defaultdict(list)
+    for r in detail_rows:
+        oid = str(r[idx["tiktok_order_id"]]).strip()
+        if oid:
+            by_oid[oid].append(r)
+    out: dict[str, dict[str, object]] = {}
+    for oid, lines in by_oid.items():
+        n_lines = len(lines)
+        order_gross: float | None = None
+        if amount_col and amount_col in idx:
+            for ln in lines:
+                v = _parse_amount_eur_like(ln[idx[amount_col]])
+                if v is not None:
+                    order_gross = v if order_gross is None else max(order_gross, v)
+        fee_sum = 0.0
+        for fc in fee_cols:
+            if fc not in idx:
+                continue
+            col_max: float | None = None
+            for ln in lines:
+                v = _parse_amount_eur_like(ln[idx[fc]])
+                if v is not None:
+                    col_max = v if col_max is None else max(col_max, v)
+            if col_max is not None:
+                fee_sum += col_max
+        expected = None
+        if order_gross is not None:
+            expected = round(order_gross - fee_sum, 2)
+        out[oid] = {
+            "order_gross": order_gross,
+            "fee_sum": round(fee_sum, 2) if fee_sum else 0.0,
+            "expected_net": expected,
+            "lines": n_lines,
+        }
+    return out
+
+
+def _fetch_tiktok_payments_browse(
+    db_path: Path,
+    *,
+    limit: int,
+    offset: int,
+    order_search: str | None,
+) -> tuple[list[str], list[tuple[object, ...]], bool]:
+    """
+    Pagamenti TikTok collegati agli ordini: totali da ``tiktok_order_details``, congruenza pag. vs netto atteso.
+    """
+    tol = 0.05
+    headers = (
+        "ID TikTok",
+        "ID Shopify",
+        "Ordine SH",
+        "Data pag.",
+        "Importo pag.",
+        "Tot. ordine",
+        "Fee (stim.)",
+        "Atteso netto",
+        "Delta €",
+        "Congruenza",
+        "Righe ord.",
+    )
+    conn = sqlite3.connect(db_path)
+    try:
+        cur = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tiktok_payments'",
+        )
+        if cur.fetchone() is None:
+            return list(headers), [], False
+        cur = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tiktok_order_details'",
+        )
+        have_orders = cur.fetchone() is not None
+        od_cols: set[str] = set()
+        if have_orders:
+            od_cols = {
+                r[1] for r in conn.execute("PRAGMA table_info(tiktok_order_details)").fetchall()
+            }
+        amount_col, fee_cols = _tiktok_pick_order_amount_and_fee_cols(od_cols)
+
+        pay_cols = [r[1] for r in conn.execute("PRAGMA table_info(tiktok_payments)").fetchall()]
+        if "tiktok_order_id" not in pay_cols:
+            return list(headers), [], False
+        select_pay = ", ".join(quote_ident(c) for c in pay_cols)
+        where_parts: list[str] = ["1 = 1"]
+        params: list[object] = []
+        if order_search and order_search.strip():
+            compact = re.sub(r"[\s\t]+", "", order_search.strip())
+            qpat = _normalize_order_search_pattern(order_search)
+            w_like = (
+                "REPLACE(REPLACE(CAST("
+                f"{quote_ident('tiktok_order_id')} AS TEXT), char(9), ''), ' ', '') LIKE ?"
+            )
+            params.append(qpat)
+            if compact.isdigit():
+                w_eq = (
+                    "TRIM(REPLACE(REPLACE(CAST("
+                    f"{quote_ident('tiktok_order_id')} AS TEXT), char(9), ''), ' ', '')) = ?"
+                )
+                where_parts.append(f"({w_like} OR {w_eq})")
+                params.append(compact)
+            else:
+                where_parts.append(w_like)
+        where_sql = " AND ".join(where_parts)
+        date_order = ""
+        if "recon_payment_date" in pay_cols:
+            date_order = (
+                f"ORDER BY ({quote_ident('recon_payment_date')} IS NULL), "
+                f"{quote_ident('recon_payment_date')} DESC, "
+                f"{quote_ident('tiktok_order_id')} DESC"
+            )
+        else:
+            date_order = f"ORDER BY {quote_ident('tiktok_order_id')} DESC"
+        sql = (
+            f"SELECT {select_pay} FROM {quote_ident('tiktok_payments')} "
+            f"WHERE {where_sql} {date_order} LIMIT ? OFFSET ?"
+        )
+        params.extend([limit + 1, offset])
+        cur = conn.execute(sql, params)
+        raw = cur.fetchall()
+        has_next = len(raw) > limit
+        raw = raw[:limit]
+        pidx = {c: i for i, c in enumerate(pay_cols)}
+        oids = []
+        for r in raw:
+            oid = str(r[pidx["tiktok_order_id"]]).strip() if r[pidx["tiktok_order_id"]] is not None else ""
+            if oid:
+                oids.append(oid)
+        agg: dict[str, dict[str, object]] = {}
+        if have_orders and oids:
+            placeholders = ",".join("?" * len(oids))
+            cur = conn.execute(
+                f"SELECT * FROM {quote_ident('tiktok_order_details')} "
+                f"WHERE {quote_ident('tiktok_order_id')} IN ({placeholders})",
+                oids,
+            )
+            drows = cur.fetchall()
+            dcols = [d[0] for d in cur.description] if cur.description else []
+            agg = _aggregate_tiktok_order_economics(
+                drows, dcols, amount_col=amount_col, fee_cols=fee_cols
+            )
+
+        sh_by_tid: dict[str, list[tuple[int, str]]] = defaultdict(list)
+        cur = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shopify_orders'",
+        )
+        have_shopify = cur.fetchone() is not None
+        sh_cols: set[str] = set()
+        if have_shopify:
+            sh_cols = {r[1] for r in conn.execute("PRAGMA table_info(shopify_orders)").fetchall()}
+        if have_shopify and "tiktok_order_id" in sh_cols and oids:
+            placeholders = ",".join("?" * len(oids))
+            cur = conn.execute(
+                f"""
+                SELECT {quote_ident('shopify_order_id')},
+                       {quote_ident('order_label')},
+                       {quote_ident('order_name')},
+                       {quote_ident('tiktok_order_id')}
+                FROM {quote_ident('shopify_orders')}
+                WHERE TRIM(REPLACE(REPLACE(
+                  CAST({quote_ident('tiktok_order_id')} AS TEXT), char(9), ''), ' ', ''))
+                IN ({placeholders})
+                """,
+                oids,
+            )
+            for row in cur.fetchall():
+                sid_raw, ol, on, tid = row[0], row[1], row[2], row[3]
+                if sid_raw is None:
+                    continue
+                tid_n = re.sub(r"[\s\t]+", "", str(tid).strip()) if tid is not None else ""
+                if not tid_n:
+                    continue
+                try:
+                    sid = int(sid_raw)
+                except (TypeError, ValueError):
+                    continue
+                lab = (str(ol).strip() if ol else "") or (str(on).strip() if on else "") or f"#{sid}"
+                sh_by_tid[tid_n].append((sid, lab))
+
+        out_rows: list[tuple[object, ...]] = []
+        for r in raw:
+            oid = str(r[pidx["tiktok_order_id"]]).strip() if r[pidx["tiktok_order_id"]] is not None else ""
+            pay_date = r[pidx["recon_payment_date"]] if "recon_payment_date" in pidx else None
+            pay_amt_raw = r[pidx["recon_payment_amount"]] if "recon_payment_amount" in pidx else None
+            pay_amt = _parse_amount_eur_like(pay_amt_raw)
+            pay_date_disp = ""
+            if pay_date is not None:
+                d = _browse_datetime_cell_to_it(pay_date)
+                pay_date_disp = str(d) if d is not None else str(pay_date).strip()[:10]
+
+            a = agg.get(oid, {})
+            og = a.get("order_gross")
+            fs = float(a.get("fee_sum") or 0.0)
+            exp = a.get("expected_net")
+            nlines = int(a.get("lines") or 0)
+            delta: float | None = None
+            congr: str
+            tot_ord: object
+            fee_disp: object
+            atteso_disp: object
+            delta_disp: object
+            nlines_disp: object = nlines if nlines else "—"
+
+            sh_list = sh_by_tid.get(oid, [])
+            if len(sh_list) == 1:
+                sh_sid: object = sh_list[0][0]
+                sh_lbl: object = sh_list[0][1]
+            elif len(sh_list) > 1:
+                sh_sid = "multipli"
+                sh_lbl = ", ".join(f"{s}:{t[:20]}" for s, t in sh_list[:5])
+                if len(sh_list) > 5:
+                    sh_lbl += "…"
+            else:
+                sh_sid = "—"
+                sh_lbl = "—"
+
+            if not have_orders:
+                congr = "Importa ordini TikTok per il controllo"
+                tot_ord = fee_disp = atteso_disp = delta_disp = "—"
+            elif og is None:
+                tot_ord = fee_disp = atteso_disp = delta_disp = "—"
+                if nlines > 0 and amount_col is None:
+                    congr = "Colonna importo ordine assente"
+                elif nlines > 0:
+                    congr = "Importo ordine non calcolabile"
+                else:
+                    congr = "Ordine non in DB"
+            elif pay_amt is None:
+                congr = "Importo pag. mancante"
+                tot_ord = round(float(og), 2)
+                fee_disp = round(fs, 2)
+                atteso_disp = round(float(exp), 2) if exp is not None else "—"
+                delta_disp = "—"
+            else:
+                tot_ord = round(float(og), 2)
+                fee_disp = round(fs, 2)
+                atteso_disp = (
+                    round(float(exp), 2) if exp is not None else "—"
+                )
+                if exp is None:
+                    congr = "—"
+                    delta_disp = "—"
+                else:
+                    atteso_f = float(exp)
+                    delta = round(pay_amt - atteso_f, 2)
+                    delta_disp = delta
+                    if abs(delta) <= tol:
+                        congr = "OK"
+                    else:
+                        congr = f"Verificare (Δ {delta:+.2f} €)"
+
+            out_rows.append(
+                (
+                    oid,
+                    sh_sid,
+                    sh_lbl,
+                    pay_date_disp or "—",
+                    round(pay_amt, 2) if pay_amt is not None else "—",
+                    tot_ord,
+                    fee_disp,
+                    atteso_disp,
+                    delta_disp,
+                    congr,
+                    nlines_disp,
+                )
+            )
+        return list(headers), out_rows, has_next
     finally:
         conn.close()
 
@@ -1129,6 +1482,7 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
     shopify_has_next: bool | None = None
     line_items_has_next: bool | None = None
     tiktok_has_next: bool | None = None
+    tt_pay_has_next: bool | None = None
     recon_has_next: bool | None = None
     try:
         if table == "bank_transactions":
@@ -1210,6 +1564,14 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
                 total_max=t_max,
                 omit_columns=BROWSE_OMIT_COLUMNS,
             )
+        elif table == "tiktok_payments":
+            order_q_pay = (request.query_params.get("order_q") or "").strip()
+            cols, rows, tt_pay_has_next = _fetch_tiktok_payments_browse(
+                db,
+                limit=page_size,
+                offset=offset,
+                order_search=order_q_pay or None,
+            )
         elif table == "reconciliation_orders":
             from_date = (request.query_params.get("from_date") or "").strip() or None
             to_date = (request.query_params.get("to_date") or "").strip() or None
@@ -1268,6 +1630,7 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
         bank_rows: list[dict[str, object]] = []
         for row in rows:
             rec = dict(zip(cols, row))
+            ref = rec.get("reconcile_ref") or ""
             bank_rows.append(
                 {
                     "progressivo": rec.get("progressivo"),
@@ -1278,7 +1641,8 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
                     "description": rec.get("description"),
                     "debit": rec.get("debit"),
                     "credit": rec.get("credit"),
-                    "reconcile_ref": rec.get("reconcile_ref") or "",
+                    "reconcile_ref": ref,
+                    "shopify_order_link_ids": _shopify_order_ids_from_reconcile_ref(ref),
                 }
             )
         return templates.TemplateResponse(
@@ -1421,6 +1785,28 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
                 "work_year": wy,
             },
         )
+    if table == "tiktok_payments":
+        order_q_pay = (request.query_params.get("order_q") or "").strip()
+        fp_pay: dict[str, str] = {"page_size": str(page_size)}
+        if order_q_pay:
+            fp_pay["order_q"] = order_q_pay
+        pay_filter_qs = urlencode(fp_pay)
+        has_pay_filters = bool(order_q_pay)
+        return templates.TemplateResponse(
+            request,
+            "tiktok_payments_browse.html",
+            {
+                "columns": cols,
+                "rows": rows,
+                "page": page,
+                "page_size": page_size,
+                "has_prev": page > 1,
+                "has_next": tt_pay_has_next if tt_pay_has_next is not None else False,
+                "order_q": order_q_pay,
+                "pay_filter_qs": pay_filter_qs,
+                "has_filters": has_pay_filters,
+            },
+        )
     if table == "reconciliation_orders":
         wy = get_work_year_from_request(request)
         from_date_q = (request.query_params.get("from_date") or "").strip()
@@ -1517,6 +1903,7 @@ def bank_print(request: Request, q: str = ""):
     raw_rows = _fetch_bank_transactions_print(db, query=q.strip())
     rows: list[dict[str, object]] = []
     for r in raw_rows:
+        ref = r["reconcile_ref"] or ""
         rows.append(
             {
                 "progressivo": r["progressivo"],
@@ -1526,7 +1913,8 @@ def bank_print(request: Request, q: str = ""):
                 "description": r["description"],
                 "debit": r["debit"],
                 "credit": r["credit"],
-                "reconcile_ref": r["reconcile_ref"] or "",
+                "reconcile_ref": ref,
+                "shopify_order_link_ids": _shopify_order_ids_from_reconcile_ref(ref),
             }
         )
     return templates.TemplateResponse(

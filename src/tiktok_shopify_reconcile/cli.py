@@ -7,7 +7,12 @@ import pandas as pd
 
 from tiktok_shopify_reconcile.bank_import import import_bank_pdf
 from tiktok_shopify_reconcile.bank_match import run_bank_payment_match
-from tiktok_shopify_reconcile.pipeline import clear_shopify_data, reconciliation_summary, run_import
+from tiktok_shopify_reconcile.pipeline import (
+    clear_shopify_data,
+    clear_tiktok_payments_data,
+    reconciliation_summary,
+    run_import,
+)
 from tiktok_shopify_reconcile.receipts import create_receipt_for_shopify_order
 from tiktok_shopify_reconcile.shopify_export_orders import merge_labeled_vc_vs_exports
 
@@ -45,6 +50,18 @@ def main() -> None:
         "--payments-sheet",
         default=None,
         help="Exact TikTok workbook sheet name for payments (optional)",
+    )
+    imp.add_argument(
+        "--payments-date-column",
+        default=None,
+        metavar="HEADER",
+        help='Solo .xlsx: intestazione colonna data nel foglio Payments (es. "Payment completion date")',
+    )
+    imp.add_argument(
+        "--payments-amount-column",
+        default=None,
+        metavar="HEADER",
+        help="Solo .xlsx: intestazione colonna importo nel foglio Payments (se l'euristica sbaglia)",
     )
     imp.add_argument(
         "--shopify-order-year",
@@ -154,6 +171,8 @@ def main() -> None:
             db_path=args.db,
             order_details_sheet=args.order_sheet,
             payments_sheet=args.payments_sheet,
+            payments_date_column=(args.payments_date_column or "").strip() or None,
+            payments_amount_column=(args.payments_amount_column or "").strip() or None,
             shopify_order_year=None if args.shopify_order_year == 0 else args.shopify_order_year,
         )
         print(f"OK: {res.db_path.resolve()}")
@@ -194,8 +213,9 @@ def main() -> None:
             max_commission_gap=args.max_gap,
         )
         print(
-            f"Abbinamenti univoci: {s.matched}, ambigui: {s.ambiguous}, "
-            f"senza payment TikTok: {s.skipped_no_tiktok_payment}, ordini valutati: {s.updated_rows}"
+            f"Incassi banca abbinati: {s.matched}, con più ordini TikTok sullo stesso incasso: {s.ambiguous}, "
+            f"incassi senza match pagamento/Shopify: {s.skipped_no_tiktok_payment}, "
+            f"movimenti in entrata valutati: {s.updated_rows}"
         )
     elif args.cmd == "receipt":
         out = create_receipt_for_shopify_order(

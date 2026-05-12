@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Pagamenti TikTok{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Pagamenti TikTok</h1>
+  <p class="muted">
+    <strong>Shopify</strong>: stesso ID TikTok nei tag ordine (come la vista Riconciliazione). A destra: totali da ordini TT importati e controllo importi (±0,05&nbsp;€).
+  </p>
+  <div class="bank-toolbar">
+    <form
+      method="get"
+      action="/browse/tiktok_payments"
+      style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;"
+    >
+      <input type="hidden" name="page" value="1" />
+      <label for="order_q">ID ordine</label>
+      <input
+        id="order_q"
+        type="text"
+        name="order_q"
+        value="{{ order_q }}"
+        placeholder="ID TikTok…"
+        class="bank-input-light"
+        style="min-width:200px;"
+        autocomplete="off"
+      />
+      <label for="page_size">Righe</label>
+      <input
+        id="page_size"
+        type="number"
+        name="page_size"
+        value="{{ page_size }}"
+        min="10"
+        max="200"
+        step="10"
+        class="bank-input-light"
+        style="width:4.25rem;"
+      />
+      <button type="submit" class="bank-btn-soft">Filtra</button>
+    </form>
+    {% if has_filters %}
+    <a href="/browse/tiktok_payments?page_size={{ page_size }}" class="bank-link-soft">Azzera filtri</a>
+    {% endif %}
+    <a href="/browse/tiktok_order_details" class="bank-link-soft">Ordini TT</a>
+  </div>
+  <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          {% for c in columns %}
+          <th>{{ c }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td>
+            {% if row[0] %}
+            <a href="/browse/tiktok_order_details?order_q={{ row[0] }}&amp;page_size=100">{{ row[0] }}</a>
+            {% else %}—{% endif %}
+          </td>
+          <td>
+            {% if row[1] is number %}
+            <a href="/shopify/order/{{ row[1] }}">{{ row[1] }}</a>
+            {% elif row[1] %}{{ row[1] }}{% else %}—{% endif %}
+          </td>
+          <td>{% if row[2] is not none and row[2] != '' %}{{ row[2] }}{% else %}—{% endif %}</td>
+          {% for cell in row[3:] %}
+          <td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="pager">
+    {% if has_prev %}
+    <a href="/browse/tiktok_payments?page={{ page - 1 }}&amp;{{ pay_filter_qs }}">← Precedente</a>
+    {% endif %}
+    {% if has_next %}
+    <a href="/browse/tiktok_payments?page={{ page + 1 }}&amp;{{ pay_filter_qs }}">Successiva →</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

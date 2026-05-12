@@ -47,6 +47,13 @@
             <td>{{ row.credit if row.credit is not none else "" }}</td>
             <td class="bank-ref-col">
               <input type="text" name="ref_{{ row.id }}" value="{{ row.reconcile_ref }}" class="bank-input-light" autocomplete="off" />
+              {% if row.shopify_order_link_ids %}
+              <div class="muted" style="margin-top:0.25rem;">
+                {% for oid in row.shopify_order_link_ids %}
+                <a href="/shopify/order/{{ oid }}">Ordine {{ oid }}</a>{% if not loop.last %} · {% endif %}
+                {% endfor %}
+              </div>
+              {% endif %}
             </td>
           </tr>
         {% endfor %}

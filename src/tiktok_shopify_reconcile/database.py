@@ -150,6 +150,21 @@ def clear_shopify_tables(conn: sqlite3.Connection) -> tuple[int, int]:
     return (int(n_lines), int(n_orders))
 
 
+def clear_tiktok_payments(conn: sqlite3.Connection) -> int:
+    """Elimina tutte le righe da ``tiktok_payments``. Restituisce il numero di righe eliminate."""
+    cur = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        ("tiktok_payments",),
+    )
+    if not cur.fetchone():
+        return 0
+    n = int(
+        conn.execute(f"SELECT COUNT(*) FROM {quote_ident('tiktok_payments')}").fetchone()[0]
+    )
+    conn.execute(f"DELETE FROM {quote_ident('tiktok_payments')}")
+    return n
+
+
 def ensure_import_meta_columns(conn: sqlite3.Connection, columns: list[str]) -> None:
     cur = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_meta'",

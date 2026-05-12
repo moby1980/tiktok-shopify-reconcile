@@ -47,7 +47,12 @@
         <td>{{ row.description }}</td>
         <td>{{ row.debit if row.debit is not none else "" }}</td>
         <td>{{ row.credit if row.credit is not none else "" }}</td>
-        <td>{{ row.reconcile_ref }}</td>
+        <td>
+          {{ row.reconcile_ref }}
+          {% if row.shopify_order_link_ids %}
+          · {% for oid in row.shopify_order_link_ids %}<a href="/shopify/order/{{ oid }}">{{ oid }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+          {% endif %}
+        </td>
       </tr>
     {% endfor %}
     </tbody>

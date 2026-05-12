@@ -9,6 +9,25 @@ import pandas as pd
 from tiktok_shopify_reconcile.columns import dedupe_columns, snake_case
 
 
+def resolve_payments_sheet_column(df: pd.DataFrame, hint: str, *, what: str) -> str:
+    """Mappa un'intestazione Excel (o nome già snake_case) alla colonna presente in *df* normalizzato."""
+    raw = str(hint).strip()
+    if not raw:
+        raise ValueError(f"TikTok Payments: {what}: valore vuoto.")
+    key = snake_case(raw)
+    if key in df.columns:
+        return key
+    raw_lower = raw.lower()
+    for c in df.columns:
+        if str(c).lower() == raw_lower:
+            return c
+    cols = ", ".join(map(str, df.columns))
+    raise ValueError(
+        f"TikTok Payments: colonna {what} {hint!r} non trovata (snake_case → {key!r}). "
+        f"Colonne disponibili: {cols}"
+    )
+
+
 def _tiktok_scalar_id_to_str(val: object) -> str:
     """Normalizza ID ordine (CSV/Excel): niente float scientifici, niente spazi."""
     if val is None or (isinstance(val, float) and pd.isna(val)):
@@ -407,10 +426,18 @@ def load_tiktok_income(
     *,
     order_details_sheet: str | None = None,
     payments_sheet: str | None = None,
+    payments_date_column: str | None = None,
+    payments_amount_column: str | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, str, str, str | None, str | None, str | None, str | None]:
     """Workbook reddito TikTok (.xlsx) oppure CSV «Tutti ordini» Seller Center (.csv)."""
     path = Path(path)
     if path.suffix.lower() == ".csv":
+        if payments_date_column or payments_amount_column:
+            raise ValueError(
+                "Con export CSV ordini TikTok non c'è foglio Payments: non usare "
+                "--payments-date-column / --payments-amount-column "
+                "(recon_payment_date è sintetica da Paid time / Created time)."
+            )
         if not is_tiktok_seller_orders_csv(path):
             raise ValueError(
                 "CSV non riconosciuto come export ordini TikTok Seller (colonne Order ID, "
@@ -421,6 +448,8 @@ def load_tiktok_income(
         path,
         order_details_sheet=order_details_sheet,
         payments_sheet=payments_sheet,
+        payments_date_column=payments_date_column,
+        payments_amount_column=payments_amount_column,
     )
 
 
@@ -446,6 +475,8 @@ def load_tiktok_workbook(
     *,
     order_details_sheet: str | None = None,
     payments_sheet: str | None = None,
+    payments_date_column: str | None = None,
+    payments_amount_column: str | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, str, str, str | None, str | None, str | None, str | None]:
     xls = pd.ExcelFile(path)
     names = list(xls.sheet_names)
@@ -487,8 +518,37 @@ def load_tiktok_workbook(
     else:
         payments["tiktok_order_id"] = None
 
-    pay_date_col = guess_payment_date_column(payments)
-    pay_amt_col = guess_payment_amount_column(payments)
+    pay_date_col = (
+        resolve_payments_sheet_column(
+            payments,
+            payments_date_column,
+            what="data pagamento (→ recon_payment_date)",
+        )
+        if payments_date_column
+        else guess_payment_date_column(payments)
+    )
+    pay_amt_col = (
+        resolve_payments_sheet_column(
+            payments,
+            payments_amount_column,
+            what="importo pagamento (→ recon_payment_amount)",
+        )
+        if payments_amount_column
+        else guess_payment_amount_column(payments)
+    )
+    if len(payments.index) > 0 and pay_date_col is None:
+        raise ValueError(
+            "TikTok Payments: nessuna colonna data riconosciuta. "
+            "Usa --payments-date-column con l'intestazione Excel esatta "
+            '(es. "Payment completion date"). '
+            f"Colonne: {', '.join(map(str, payments.columns))}"
+        )
+    if len(payments.index) > 0 and pay_amt_col is None:
+        raise ValueError(
+            "TikTok Payments: nessuna colonna importo riconosciuta. "
+            "Usa --payments-amount-column con l'intestazione Excel esatta. "
+            f"Colonne: {', '.join(map(str, payments.columns))}"
+        )
     if pay_date_col:
         payments["recon_payment_date"] = _series_as_payment_date_text(payments[pay_date_col])
     else:
@@ -500,6 +560,13 @@ def load_tiktok_workbook(
 
     _add_recon_order_date_column(orders)
 
+    pay_date_src = pay_date_col
+    pay_amt_src = pay_amt_col
+    if payments_date_column:
+        pay_date_src = f"{pay_date_col} (--payments-date-column)"
+    if payments_amount_column:
+        pay_amt_src = f"{pay_amt_col} (--payments-amount-column)"
+
     return (
         orders,
         payments,
@@ -507,6 +574,6 @@ def load_tiktok_workbook(
         payments_name,
         oid_orders,
         oid_payments,
-        pay_date_col,
-        pay_amt_col,
+        pay_date_src,
+        pay_amt_src,
     )
