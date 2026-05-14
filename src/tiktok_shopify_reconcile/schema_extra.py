@@ -65,6 +65,12 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
     cols = {row[1] for row in conn.execute("PRAGMA table_info(bank_transactions)").fetchall()}
     if "reconcile_ref" not in cols:
         conn.execute("ALTER TABLE bank_transactions ADD COLUMN reconcile_ref TEXT")
+    if "tiktok_fee_amount" not in cols:
+        conn.execute("ALTER TABLE bank_transactions ADD COLUMN tiktok_fee_amount REAL")
+    if "tiktok_payment_ids" not in cols:
+        conn.execute("ALTER TABLE bank_transactions ADD COLUMN tiktok_payment_ids TEXT")
+    if "shopify_order_labels" not in cols:
+        conn.execute("ALTER TABLE bank_transactions ADD COLUMN shopify_order_labels TEXT")
 
 
 def rebuild_reconciliation_detail_view(conn: sqlite3.Connection) -> None:

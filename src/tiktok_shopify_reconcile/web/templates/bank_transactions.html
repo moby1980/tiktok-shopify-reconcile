@@ -32,6 +32,9 @@
             <th>description</th>
             <th>debit</th>
             <th>credit</th>
+            <th>ordini_shopify</th>
+            <th>payment_id_tt</th>
+            <th>fee_tt</th>
             <th>riferimento_riconciliazione</th>
           </tr>
         </thead>
@@ -45,15 +48,19 @@
             <td>{{ row.description }}</td>
             <td>{{ row.debit if row.debit is not none else "" }}</td>
             <td>{{ row.credit if row.credit is not none else "" }}</td>
+            <td>
+              {% if row.shopify_order_links %}
+                {% for oid, label in row.shopify_order_links %}
+                <a href="/shopify/order/{{ oid }}">{{ label }}</a>{% if not loop.last %} · {% endif %}
+                {% endfor %}
+              {% else %}
+                {{ row.shopify_order_labels if row.shopify_order_labels else "" }}
+              {% endif %}
+            </td>
+            <td>{{ row.tiktok_payment_ids if row.tiktok_payment_ids else "" }}</td>
+            <td>{{ row.tiktok_fee_amount if row.tiktok_fee_amount is not none else "" }}</td>
             <td class="bank-ref-col">
               <input type="text" name="ref_{{ row.id }}" value="{{ row.reconcile_ref }}" class="bank-input-light" autocomplete="off" />
-              {% if row.shopify_order_link_ids %}
-              <div class="muted" style="margin-top:0.25rem;">
-                {% for oid in row.shopify_order_link_ids %}
-                <a href="/shopify/order/{{ oid }}">Ordine {{ oid }}</a>{% if not loop.last %} · {% endif %}
-                {% endfor %}
-              </div>
-              {% endif %}
             </td>
           </tr>
         {% endfor %}

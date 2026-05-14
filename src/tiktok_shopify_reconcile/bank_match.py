@@ -74,6 +74,109 @@ def _pay_pid_str(val: object) -> str | None:
     return s if s else None
 
 
+def _float_or_none(val: object) -> float | None:
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_auto_generated_reconcile_ref(ref: object) -> bool:
+    s = str(ref).strip() if ref is not None else ""
+    if not s:
+        return True
+    if s.startswith("TT:"):
+        return True
+    parts = [p.strip() for p in s.split("|") if p.strip()]
+    if not parts:
+        return True
+    return all(p.startswith("SH:") and p[3:].isdigit() for p in parts)
+
+
+def _load_payment_order_links(
+    conn: sqlite3.Connection,
+) -> tuple[dict[str, list[str]], dict[str, float]]:
+    """Mappa ``payment_id`` TikTok -> ordini TT e fee totale trattenuta."""
+    cur = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tiktok_order_details'"
+    )
+    if cur.fetchone() is None:
+        return {}, {}
+
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(tiktok_order_details)").fetchall()}
+    if "payment_id" not in cols or "tiktok_order_id" not in cols:
+        return {}, {}
+
+    fee_col = None
+    for cand in ("fees", "tiktok_shop_commission_fee"):
+        if cand in cols:
+            fee_col = cand
+            break
+
+    select_fee = f", {fee_col}" if fee_col else ""
+    rows = conn.execute(
+        f"""
+        SELECT payment_id, tiktok_order_id{select_fee}
+        FROM tiktok_order_details
+        WHERE payment_id IS NOT NULL
+          AND TRIM(CAST(payment_id AS TEXT)) != ''
+        """
+    ).fetchall()
+
+    payment_to_tids: defaultdict[str, set[str]] = defaultdict(set)
+    payment_to_fee: defaultdict[str, float] = defaultdict(float)
+    for row in rows:
+        pid = _pay_pid_str(row["payment_id"])
+        if not pid:
+            continue
+        tid = _tid_str(row["tiktok_order_id"])
+        if tid:
+            payment_to_tids[pid].add(tid)
+        if fee_col:
+            fee_val = _float_or_none(row[fee_col])
+            if fee_val is not None:
+                payment_to_fee[pid] += abs(fee_val)
+
+    out_tids = {pid: sorted(tids) for pid, tids in payment_to_tids.items()}
+    out_fee = {pid: round(total, 2) for pid, total in payment_to_fee.items()}
+    return out_tids, out_fee
+
+
+def _shopify_order_labels_text(
+    conn: sqlite3.Connection,
+    shopify_ids: list[int],
+) -> str | None:
+    if not shopify_ids:
+        return None
+    placeholders = ",".join("?" * len(shopify_ids))
+    cur = conn.execute(
+        f"""
+        SELECT shopify_order_id, order_label, order_name
+        FROM shopify_orders
+        WHERE shopify_order_id IN ({placeholders})
+        """,
+        shopify_ids,
+    )
+    by_id: dict[int, str] = {}
+    for sid_raw, order_label, order_name in cur.fetchall():
+        try:
+            sid = int(sid_raw)
+        except (TypeError, ValueError):
+            continue
+        by_id[sid] = (
+            (str(order_label).strip() if order_label else "")
+            or (str(order_name).strip() if order_name else "")
+            or f"#{sid}"
+        )
+    labels = [by_id[sid] for sid in sorted(shopify_ids) if sid in by_id]
+    return "|".join(labels) if labels else None
+
+
 def _reconcile_ref_tiktok_payment_only(
     hit_rows: list[tuple[str | None, float, str | None]],
     *,
@@ -113,6 +216,7 @@ def run_bank_payment_match(
     try:
         ensure_extended_schema(conn)
         now = datetime.now(timezone.utc).isoformat()
+        payment_to_tids, payment_to_fee = _load_payment_order_links(conn)
 
         tt_cols = {r[1] for r in conn.execute("PRAGMA table_info(tiktok_payments)").fetchall()}
         pay_pid_sql = (
@@ -231,12 +335,28 @@ def run_bank_payment_match(
                 skipped_no_tt_same_day_amount += 1
                 continue
 
+            seen_pid: set[str] = set()
+            payment_ids: list[str] = []
+            for _, _, pay_pid in hit_rows:
+                if pay_pid and pay_pid not in seen_pid:
+                    seen_pid.add(pay_pid)
+                    payment_ids.append(pay_pid)
+
             seen_tid: set[str] = set()
             tiktok_ids: list[str] = []
             for tid, _, __ in hit_rows:
                 if tid and tid not in seen_tid:
                     seen_tid.add(tid)
                     tiktok_ids.append(tid)
+            for pay_pid in payment_ids:
+                for tid in payment_to_tids.get(pay_pid, []):
+                    if tid not in seen_tid:
+                        seen_tid.add(tid)
+                        tiktok_ids.append(tid)
+
+            fee_total = round(sum(payment_to_fee.get(pid, 0.0) for pid in payment_ids), 2)
+            bank_fee_amount = fee_total if payment_ids else None
+            bank_payment_ids = "|".join(sorted(payment_ids)) if payment_ids else None
 
             shopify_ids: list[int] = []
             seen_sid: set[int] = set()
@@ -253,18 +373,34 @@ def run_bank_payment_match(
                     if sid not in seen_sid:
                         seen_sid.add(sid)
                         shopify_ids.append(sid)
+            shopify_labels_text = _shopify_order_labels_text(conn, shopify_ids)
 
             if not shopify_ids:
                 ref_tt = _reconcile_ref_tiktok_payment_only(hit_rows, booking_iso=biso)
-                conn.execute(
-                    """
-                    UPDATE bank_transactions
-                    SET reconcile_ref = ?
-                    WHERE id = ?
-                      AND (reconcile_ref IS NULL OR TRIM(COALESCE(reconcile_ref, '')) = '')
-                    """,
-                    (ref_tt, bank_id),
-                )
+                existing_ref = conn.execute(
+                    "SELECT COALESCE(reconcile_ref, '') FROM bank_transactions WHERE id = ?",
+                    (bank_id,),
+                ).fetchone()[0]
+                if _is_auto_generated_reconcile_ref(existing_ref):
+                    conn.execute(
+                        """
+                        UPDATE bank_transactions
+                        SET reconcile_ref = ?, tiktok_fee_amount = ?, tiktok_payment_ids = ?,
+                            shopify_order_labels = NULL
+                        WHERE id = ?
+                        """,
+                        (ref_tt, bank_fee_amount, bank_payment_ids, bank_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE bank_transactions
+                        SET tiktok_fee_amount = ?, tiktok_payment_ids = ?,
+                            shopify_order_labels = NULL
+                        WHERE id = ?
+                        """,
+                        (bank_fee_amount, bank_payment_ids, bank_id),
+                    )
                 matched += 1
                 matched_tt_only += 1
                 n_distinct_pid = len({ps for *_, p in hit_rows if (ps := _pay_pid_str(p))})
@@ -277,15 +413,29 @@ def run_bank_payment_match(
                 ambiguous += 1
 
             ref_value = "|".join(f"SH:{sid}" for sid in sorted(shopify_ids))
-            conn.execute(
-                """
-                UPDATE bank_transactions
-                SET reconcile_ref = ?
-                WHERE id = ?
-                  AND (reconcile_ref IS NULL OR TRIM(COALESCE(reconcile_ref, '')) = '')
-                """,
-                (ref_value, bank_id),
-            )
+            existing_ref = conn.execute(
+                "SELECT COALESCE(reconcile_ref, '') FROM bank_transactions WHERE id = ?",
+                (bank_id,),
+            ).fetchone()[0]
+            if _is_auto_generated_reconcile_ref(existing_ref):
+                conn.execute(
+                    """
+                    UPDATE bank_transactions
+                    SET reconcile_ref = ?, tiktok_fee_amount = ?, tiktok_payment_ids = ?,
+                        shopify_order_labels = ?
+                    WHERE id = ?
+                    """,
+                    (ref_value, bank_fee_amount, bank_payment_ids, shopify_labels_text, bank_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE bank_transactions
+                    SET tiktok_fee_amount = ?, tiktok_payment_ids = ?, shopify_order_labels = ?
+                    WHERE id = ?
+                    """,
+                    (bank_fee_amount, bank_payment_ids, shopify_labels_text, bank_id),
+                )
 
             for sid in shopify_ids:
                 r_recon = conn.execute(

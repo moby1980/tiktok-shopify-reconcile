@@ -103,6 +103,43 @@ def _shopify_order_id_from_reconcile_ref(ref: object) -> int | None:
     return ids[0] if ids else None
 
 
+def _shopify_order_labels_by_id(db_path: Path, order_ids: list[int]) -> dict[int, str]:
+    """Mappa ID interno Shopify -> etichetta utente (`#2020`)."""
+    if not order_ids:
+        return {}
+    conn = sqlite3.connect(db_path)
+    try:
+        cur = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shopify_orders'"
+        )
+        if cur.fetchone() is None:
+            return {}
+        unique_ids = sorted(set(order_ids))
+        placeholders = ",".join("?" * len(unique_ids))
+        cur = conn.execute(
+            f"""
+            SELECT shopify_order_id, order_label, order_name
+            FROM shopify_orders
+            WHERE shopify_order_id IN ({placeholders})
+            """,
+            unique_ids,
+        )
+        out: dict[int, str] = {}
+        for sid_raw, order_label, order_name in cur.fetchall():
+            try:
+                sid = int(sid_raw)
+            except (TypeError, ValueError):
+                continue
+            out[sid] = (
+                (str(order_label).strip() if order_label else "")
+                or (str(order_name).strip() if order_name else "")
+                or f"#{sid}"
+            )
+        return out
+    finally:
+        conn.close()
+
+
 # Campi Shopify salvati con ora/timezone (CSV / ISO): in UI solo gg/mm/aaaa.
 SHOPIFY_UI_DATE_KEYS: frozenset[str] = frozenset(
     {"order_date", "paid_at", "order_created_at", "imported_at"}
@@ -810,11 +847,14 @@ def _fetch_bank_transactions_page(
               COALESCE(statement_period, '') LIKE ? OR
               COALESCE(description, '') LIKE ? OR
               COALESCE(reconcile_ref, '') LIKE ? OR
+              COALESCE(shopify_order_labels, '') LIKE ? OR
+              COALESCE(tiktok_payment_ids, '') LIKE ? OR
+              CAST(COALESCE(tiktok_fee_amount, '') AS TEXT) LIKE ? OR
               CAST(COALESCE(debit, '') AS TEXT) LIKE ? OR
               CAST(COALESCE(credit, '') AS TEXT) LIKE ?
             )
             """
-            params = [q, q, q, q, q, q, q]
+            params = [q, q, q, q, q, q, q, q, q, q]
         cur = conn.execute(
             f"""
             WITH ordered AS (
@@ -829,6 +869,9 @@ def _fetch_bank_transactions_page(
                 description,
                 debit,
                 credit,
+                shopify_order_labels,
+                tiktok_payment_ids,
+                tiktok_fee_amount,
                 COALESCE(reconcile_ref, '') AS reconcile_ref
               FROM bank_transactions
               {where}
@@ -842,6 +885,9 @@ def _fetch_bank_transactions_page(
               description,
               debit,
               credit,
+              shopify_order_labels,
+              tiktok_payment_ids,
+              tiktok_fee_amount,
               reconcile_ref
             FROM ordered
             LIMIT ? OFFSET ?
@@ -1263,11 +1309,14 @@ def _fetch_bank_transactions_print(db_path: Path, *, query: str) -> list[sqlite3
               COALESCE(statement_period, '') LIKE ? OR
               COALESCE(description, '') LIKE ? OR
               COALESCE(reconcile_ref, '') LIKE ? OR
+              COALESCE(shopify_order_labels, '') LIKE ? OR
+              COALESCE(tiktok_payment_ids, '') LIKE ? OR
+              CAST(COALESCE(tiktok_fee_amount, '') AS TEXT) LIKE ? OR
               CAST(COALESCE(debit, '') AS TEXT) LIKE ? OR
               CAST(COALESCE(credit, '') AS TEXT) LIKE ?
             )
             """
-            params = [q, q, q, q, q, q, q]
+            params = [q, q, q, q, q, q, q, q, q, q]
         cur = conn.execute(
             f"""
             SELECT
@@ -1279,6 +1328,9 @@ def _fetch_bank_transactions_print(db_path: Path, *, query: str) -> list[sqlite3
               description,
               debit,
               credit,
+              shopify_order_labels,
+              tiktok_payment_ids,
+              tiktok_fee_amount,
               COALESCE(reconcile_ref, '') AS reconcile_ref
             FROM bank_transactions
             {where}
@@ -1684,10 +1736,16 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
         msg = quote(str(e), safe="")
         return RedirectResponse(url=f"/?err={msg}", status_code=303)
     if table == "bank_transactions":
+        all_shopify_ids: list[int] = []
+        for row in rows:
+            rec = dict(zip(cols, row))
+            all_shopify_ids.extend(_shopify_order_ids_from_reconcile_ref(rec.get("reconcile_ref") or ""))
+        order_labels = _shopify_order_labels_by_id(db, all_shopify_ids)
         bank_rows: list[dict[str, object]] = []
         for row in rows:
             rec = dict(zip(cols, row))
             ref = rec.get("reconcile_ref") or ""
+            shopify_ids = _shopify_order_ids_from_reconcile_ref(ref)
             bank_rows.append(
                 {
                     "progressivo": rec.get("progressivo"),
@@ -1698,8 +1756,18 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
                     "description": rec.get("description"),
                     "debit": rec.get("debit"),
                     "credit": rec.get("credit"),
+                    "shopify_order_labels": rec.get("shopify_order_labels"),
+                    "tiktok_payment_ids": rec.get("tiktok_payment_ids"),
+                    "tiktok_fee_amount": (
+                        round(fee_val, 2)
+                        if (fee_val := _parse_amount_eur_like(rec.get("tiktok_fee_amount"))) is not None
+                        else None
+                    ),
                     "reconcile_ref": ref,
-                    "shopify_order_link_ids": _shopify_order_ids_from_reconcile_ref(ref),
+                    "shopify_order_link_ids": shopify_ids,
+                    "shopify_order_links": [
+                        (oid, order_labels.get(oid, f"#{oid}")) for oid in shopify_ids
+                    ],
                 }
             )
         return templates.TemplateResponse(
@@ -1958,9 +2026,14 @@ def bank_print(request: Request, q: str = ""):
     if not db.exists():
         return RedirectResponse("/", status_code=302)
     raw_rows = _fetch_bank_transactions_print(db, query=q.strip())
+    all_shopify_ids: list[int] = []
+    for r in raw_rows:
+        all_shopify_ids.extend(_shopify_order_ids_from_reconcile_ref(r["reconcile_ref"] or ""))
+    order_labels = _shopify_order_labels_by_id(db, all_shopify_ids)
     rows: list[dict[str, object]] = []
     for r in raw_rows:
         ref = r["reconcile_ref"] or ""
+        shopify_ids = _shopify_order_ids_from_reconcile_ref(ref)
         rows.append(
             {
                 "progressivo": r["progressivo"],
@@ -1970,8 +2043,18 @@ def bank_print(request: Request, q: str = ""):
                 "description": r["description"],
                 "debit": r["debit"],
                 "credit": r["credit"],
+                "shopify_order_labels": r["shopify_order_labels"],
+                "tiktok_payment_ids": r["tiktok_payment_ids"],
+                "tiktok_fee_amount": (
+                    round(fee_val, 2)
+                    if (fee_val := _parse_amount_eur_like(r["tiktok_fee_amount"])) is not None
+                    else None
+                ),
                 "reconcile_ref": ref,
-                "shopify_order_link_ids": _shopify_order_ids_from_reconcile_ref(ref),
+                "shopify_order_link_ids": shopify_ids,
+                "shopify_order_links": [
+                    (oid, order_labels.get(oid, f"#{oid}")) for oid in shopify_ids
+                ],
             }
         )
     return templates.TemplateResponse(

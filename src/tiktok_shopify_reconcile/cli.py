@@ -272,7 +272,7 @@ def main() -> None:
         print(
             f"Diagnostica: tiktok_payments nel DB: {s.tiktok_payments_total}, "
             f"righe con data+importo pagamento (indice match banca): {s.tiktok_payments_date_amount}; "
-            f"di queste con anche tiktok_order_id (per collegare SH): {s.tiktok_payments_with_order_id}. "
+            f"di queste con anche tiktok_order_id diretto su tiktok_payments: {s.tiktok_payments_with_order_id}. "
             f"Giorni con incasso banca: {s.bank_credit_calendar_days}, "
             f"giorni con almeno un pagamento TikTok (data+importo): {s.tiktok_payment_calendar_days}, "
             f"intersezione calendario: {s.calendar_day_overlap}."
@@ -288,10 +288,15 @@ def main() -> None:
                 "Verifica il foglio Payments e `--payments-date-column` / `--payments-amount-column`, "
                 "poi reimporta con `--replace-tiktok-payments` se le righe erano già in DB."
             )
-        elif s.tiktok_payments_with_order_id == 0 and s.tiktok_payments_date_amount > 0:
+        elif s.matched_tt_payment_only > 0:
             print(
-                "Nota: i match useranno solo data+importo; reconcile_ref sarà TT:… (Payment ID o data|importo) "
-                "finché non importi la colonna Order ID su tiktok_payments per collegare gli ordini Shopify (SH:…)."
+                "Nota: alcuni match usano solo data+importo e restano in reconcile_ref come TT:… "
+                "(Payment ID o data|importo) perché non sono risaliti a ordini Shopify."
+            )
+        elif s.tiktok_payments_with_order_id == 0 and s.matched > 0:
+            print(
+                "Nota: anche senza tiktok_order_id diretto su tiktok_payments, i link Shopify sono stati ricavati "
+                "via payment_id -> tiktok_order_details -> tag ordine Shopify."
             )
         elif s.calendar_day_overlap == 0 and s.bank_credit_calendar_days and s.tiktok_payment_calendar_days:
             print(
