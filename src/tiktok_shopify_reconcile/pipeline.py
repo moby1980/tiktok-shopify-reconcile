@@ -14,6 +14,7 @@ from tiktok_shopify_reconcile.database import (
     clear_tiktok_payments,
     ensure_import_meta_columns,
     ensure_tiktok_stub_tables,
+    enrich_shopify_orders_from_export,
     import_shopify_deduped,
     import_shopify_line_items_deduped,
     import_tiktok_deduped,
@@ -34,6 +35,7 @@ class ImportResult:
     shopify_lines: DedupeStats
     tiktok_orders: DedupeStats
     tiktok_payments: DedupeStats
+    shopify_enriched: int
     db_path: Path
     imported_at: str
 
@@ -88,6 +90,7 @@ def run_import(
         paths = [shopify_csv]
     else:
         paths = [Path(p) for p in shopify_csv]
+    enrich_n = 0
     if not paths and tiktok_xlsx is None:
         raise ValueError(
             "Serve almeno un export Shopify (--shopify) o un file TikTok (--tiktok)."
@@ -142,6 +145,7 @@ def run_import(
         imported_at = datetime.now(timezone.utc).isoformat()
 
         shopify_stats = import_shopify_deduped(conn, shopify_df, imported_at)
+        enrich_n = enrich_shopify_orders_from_export(conn, shopify_df)
         shopify_lines_stats = import_shopify_line_items_deduped(
             conn, shopify_lines_df, imported_at
         )
@@ -190,6 +194,7 @@ def run_import(
         shopify_lines=shopify_lines_stats,
         tiktok_orders=tiktok_o_stats,
         tiktok_payments=tiktok_p_stats,
+        shopify_enriched=enrich_n,
         db_path=db_path,
         imported_at=imported_at,
     )
@@ -352,6 +357,7 @@ def table_counts(db_path: Path) -> dict[str, int]:
             "shopify_order_line_items",
             "tiktok_order_details",
             "tiktok_payments",
+            "shopify_payments",
             "bank_transactions",
             "receipts",
             "reconciliation_matches",
@@ -388,6 +394,7 @@ def fetch_table_page(
         "shopify_order_line_items",
         "tiktok_order_details",
         "tiktok_payments",
+        "shopify_payments",
         "reconciliation_orders",
         "reconciliation_detail",
         "bank_transactions",

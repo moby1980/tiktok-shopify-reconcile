@@ -3,7 +3,18 @@
 {% block content %}
 <div class="card">
   <h1>Ordini Shopify</h1>
+  {% if flash_ssync %}
+  <p class="ok">{{ flash_ssync }}</p>
+  {% endif %}
+  {% if flash_ssync_err %}
+  <p class="err">Errore sync Shopify: {{ flash_ssync_err }}</p>
+  {% endif %}
   <div class="bank-toolbar">
+    <form method="post" action="/shopify/sync-orders" class="js-wait-form" data-wait-message="Scaricamento ordini Shopify…" style="margin:0;">
+      <input type="hidden" name="next_url" value="/browse/shopify_orders" />
+      <button type="submit" class="bank-btn-soft">Scarica ultimi ordini (API)</button>
+    </form>
+    <span class="muted" style="align-self:center;">Ordini già in DB saltati; anagrafica aggiornata se presenti.</span>
     <form
       method="get"
       action="/browse/shopify_orders"

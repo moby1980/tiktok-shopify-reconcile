@@ -71,6 +71,8 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE bank_transactions ADD COLUMN tiktok_payment_ids TEXT")
     if "shopify_order_labels" not in cols:
         conn.execute("ALTER TABLE bank_transactions ADD COLUMN shopify_order_labels TEXT")
+    if "shopify_payout_ids" not in cols:
+        conn.execute("ALTER TABLE bank_transactions ADD COLUMN shopify_payout_ids TEXT")
 
 
 def rebuild_reconciliation_detail_view(conn: sqlite3.Connection) -> None:

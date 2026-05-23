@@ -98,6 +98,52 @@
       line-height: 1.45;
     }
     .upload-checkbox input { margin: 0.2rem 0 0; flex-shrink: 0; }
+
+    /* Overlay attesa operazioni lunghe */
+    .tsr-wait-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 0.85rem;
+      padding: 1.5rem;
+      background: rgba(246, 246, 248, 0.82);
+      backdrop-filter: blur(2px);
+    }
+    .tsr-wait-overlay.is-visible { display: flex; }
+    .tsr-wait-panel {
+      background: #fff;
+      border-radius: 12px;
+      padding: 1.35rem 1.75rem;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
+      text-align: center;
+      max-width: 22rem;
+    }
+    .tsr-hourglass {
+      font-size: 2.75rem;
+      line-height: 1;
+      display: inline-block;
+      animation: tsr-hourglass-flip 1.4s ease-in-out infinite;
+    }
+    @keyframes tsr-hourglass-flip {
+      0%, 100% { transform: rotate(0deg); opacity: 1; }
+      45% { transform: rotate(180deg); opacity: 0.75; }
+      55% { transform: rotate(180deg); opacity: 0.75; }
+    }
+    .tsr-wait-message {
+      margin: 0.65rem 0 0;
+      color: #334155;
+      font-size: 0.95rem;
+    }
+    .tsr-wait-hint {
+      margin: 0.35rem 0 0;
+      color: #64748b;
+      font-size: 0.82rem;
+    }
+    body.tsr-wait-active { overflow: hidden; }
   </style>
 </head>
 <body>
@@ -110,6 +156,7 @@
     <span style="opacity:.45;">|</span>
     <a href="/browse/tiktok_order_details" title="Ordini TikTok">Ord. TT</a>
     <a href="/browse/tiktok_payments" title="Pagamenti TikTok">Pag. TT</a>
+    <a href="/browse/shopify_payments" title="Payout Shopify Payments">Pag. SH</a>
     <span style="opacity:.45;">|</span>
     <a href="/browse/reconciliation_orders" title="Riconciliazione">Riconc.</a>
     <a href="/browse/reconciliation_detail" title="Dettaglio riconciliazione e banca">Dett.</a>
@@ -120,5 +167,36 @@
   <main>
     {% block content %}{% endblock %}
   </main>
+  <div id="tsr-wait-overlay" class="tsr-wait-overlay" aria-hidden="true" aria-live="polite">
+    <div class="tsr-wait-panel">
+      <div class="tsr-hourglass" aria-hidden="true">⏳</div>
+      <p id="tsr-wait-message" class="tsr-wait-message">Operazione in corso…</p>
+      <p class="tsr-wait-hint">Attendi, non chiudere la pagina.</p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var overlay = document.getElementById("tsr-wait-overlay");
+      var msgEl = document.getElementById("tsr-wait-message");
+      if (!overlay || !msgEl) return;
+
+      function showWait(message) {
+        msgEl.textContent = message || "Operazione in corso…";
+        overlay.classList.add("is-visible");
+        overlay.setAttribute("aria-hidden", "false");
+        document.body.classList.add("tsr-wait-active");
+      }
+
+      document.querySelectorAll("form.js-wait-form").forEach(function (form) {
+        form.addEventListener("submit", function (ev) {
+          if (ev.defaultPrevented) return;
+          showWait(form.getAttribute("data-wait-message"));
+          form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(function (btn) {
+            btn.disabled = true;
+          });
+        });
+      });
+    })();
+  </script>
 </body>
 </html>

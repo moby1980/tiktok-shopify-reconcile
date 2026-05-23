@@ -10,6 +10,7 @@ from tiktok_shopify_reconcile.shopify_export_orders import (
     ShopifyExportStore,
     add_order_labels_to_export_df,
 )
+from tiktok_shopify_reconcile.shopify_fields import SHOPIFY_ENRICHMENT_COLUMNS
 
 TIKTOK_TAG_PATTERNS = (
     re.compile(r"TikTokOrderID:(\d+)", re.I),
@@ -185,6 +186,7 @@ def _legacy_orders_from_df(df: pd.DataFrame) -> pd.DataFrame:
         "discount_amount",
         "shipping_method",
         "payment_method",
+        *SHOPIFY_ENRICHMENT_COLUMNS,
     ):
         grouped[col] = None
 
@@ -213,6 +215,7 @@ def _legacy_orders_from_df(df: pd.DataFrame) -> pd.DataFrame:
             "discount_amount",
             "shipping_method",
             "payment_method",
+            *SHOPIFY_ENRICHMENT_COLUMNS,
         ]
     ]
 
@@ -243,6 +246,42 @@ def _cell_str(row: pd.Series, col: str) -> str | None:
         return None
     s = str(v).strip()
     return s if s else None
+
+
+def _cell_str_first(row: pd.Series, *columns: str) -> str | None:
+    for col in columns:
+        val = _cell_str(row, col)
+        if val:
+            return val
+    return None
+
+
+def _order_enrichment_from_hdr(hdr: pd.Series) -> dict[str, str | None]:
+    """Campi indirizzo / cliente da export ordini dettagliato Shopify."""
+    return {
+        "shopify_customer_id": _cell_str_first(hdr, "Customer ID", "Customer Id"),
+        "billing_company": _cell_str(hdr, "Billing Company"),
+        "billing_address1": _cell_str_first(hdr, "Billing Address1", "Billing Street"),
+        "billing_address2": _cell_str(hdr, "Billing Address2"),
+        "billing_city": _cell_str(hdr, "Billing City"),
+        "billing_zip": _cell_str(hdr, "Billing Zip"),
+        "billing_province": _cell_str_first(hdr, "Billing Province", "Billing Province Name"),
+        "billing_country": _cell_str(hdr, "Billing Country"),
+        "billing_phone": _cell_str_first(hdr, "Billing Phone", "Phone"),
+        "shipping_name": _cell_str(hdr, "Shipping Name"),
+        "shipping_company": _cell_str(hdr, "Shipping Company"),
+        "shipping_address1": _cell_str_first(hdr, "Shipping Address1", "Shipping Street"),
+        "shipping_address2": _cell_str(hdr, "Shipping Address2"),
+        "shipping_city": _cell_str(hdr, "Shipping City"),
+        "shipping_zip": _cell_str(hdr, "Shipping Zip"),
+        "shipping_province": _cell_str_first(hdr, "Shipping Province", "Shipping Province Name"),
+        "shipping_country": _cell_str(hdr, "Shipping Country"),
+        "customer_note": _cell_str(hdr, "Note"),
+    }
+
+
+def _null_enrichment() -> dict[str, None]:
+    return {col: None for col in SHOPIFY_ENRICHMENT_COLUMNS}
 
 
 def _detailed_orders_and_lines_from_df(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -319,6 +358,7 @@ def _detailed_orders_and_lines_from_df(df: pd.DataFrame) -> tuple[pd.DataFrame, 
                 "discount_amount": _hdr_float(hdr, "Discount Amount"),
                 "shipping_method": _cell_str(hdr, "Shipping Method"),
                 "payment_method": _cell_str(hdr, "Payment Method"),
+                **_order_enrichment_from_hdr(hdr),
             }
         )
 

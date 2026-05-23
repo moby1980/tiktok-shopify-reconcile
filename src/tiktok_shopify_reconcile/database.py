@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from tiktok_shopify_reconcile.hashutil import stable_row_hash
+from tiktok_shopify_reconcile.shopify_fields import SHOPIFY_ENRICHMENT_COLUMNS
 
 
 def quote_ident(name: str) -> str:
@@ -53,6 +54,7 @@ def ensure_shopify_table(conn: sqlite3.Connection) -> None:
             "discount_amount",
             "shipping_method",
             "payment_method",
+            *SHOPIFY_ENRICHMENT_COLUMNS,
         ],
         {"shopify_order_id"},
     )
@@ -118,6 +120,13 @@ def ensure_tiktok_stub_tables(conn: sqlite3.Connection) -> None:
           imported_at TEXT NOT NULL,
           tiktok_order_id TEXT
         );
+        CREATE TABLE IF NOT EXISTS shopify_payments (
+          shopify_payout_id TEXT NOT NULL PRIMARY KEY,
+          row_hash TEXT NOT NULL,
+          imported_at TEXT NOT NULL,
+          recon_payout_date TEXT,
+          recon_payout_amount REAL
+        );
         """
     )
 
@@ -148,6 +157,130 @@ def clear_shopify_tables(conn: sqlite3.Connection) -> tuple[int, int]:
         ).fetchone()[0]
         conn.execute(f"DELETE FROM {quote_ident('shopify_orders')}")
     return (int(n_lines), int(n_orders))
+
+
+@dataclass
+class ShopifyPaymentsImportStats:
+    inserted: int
+    updated: int
+    skipped: int
+
+
+def ensure_shopify_payments_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS shopify_payments (
+          shopify_payout_id TEXT NOT NULL PRIMARY KEY,
+          row_hash TEXT NOT NULL,
+          imported_at TEXT NOT NULL,
+          issued_at TEXT,
+          status TEXT,
+          transaction_type TEXT,
+          net_amount REAL,
+          gross_amount REAL,
+          currency TEXT,
+          recon_payout_date TEXT,
+          recon_payout_amount REAL,
+          export_source TEXT
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_shopify_payments_recon_date
+        ON shopify_payments(recon_payout_date);
+        """
+    )
+
+
+def clear_shopify_payments(conn: sqlite3.Connection) -> int:
+    cur = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        ("shopify_payments",),
+    )
+    if not cur.fetchone():
+        return 0
+    n = int(conn.execute(f"SELECT COUNT(*) FROM {quote_ident('shopify_payments')}").fetchone()[0])
+    conn.execute(f"DELETE FROM {quote_ident('shopify_payments')}")
+    return n
+
+
+def import_shopify_payments_upsert(
+    conn: sqlite3.Connection,
+    rows: list[dict[str, object]],
+    imported_at: str,
+) -> ShopifyPaymentsImportStats:
+    """Inserisce o aggiorna payout per ``shopify_payout_id`` (nessun duplicato)."""
+    ensure_shopify_payments_table(conn)
+    if not rows:
+        return ShopifyPaymentsImportStats(0, 0, 0)
+
+    inserted = updated = skipped = 0
+    for row in rows:
+        pid = str(row.get("shopify_payout_id") or "").strip()
+        if not pid:
+            continue
+        existing = conn.execute(
+            f"SELECT row_hash FROM {quote_ident('shopify_payments')} WHERE shopify_payout_id = ?",
+            (pid,),
+        ).fetchone()
+        if existing is None:
+            conn.execute(
+                f"""
+                INSERT INTO {quote_ident('shopify_payments')} (
+                  shopify_payout_id, row_hash, imported_at, issued_at, status,
+                  transaction_type, net_amount, gross_amount, currency,
+                  recon_payout_date, recon_payout_amount, export_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    pid,
+                    row.get("row_hash"),
+                    imported_at,
+                    row.get("issued_at"),
+                    row.get("status"),
+                    row.get("transaction_type"),
+                    row.get("net_amount"),
+                    row.get("gross_amount"),
+                    row.get("currency"),
+                    row.get("recon_payout_date"),
+                    row.get("recon_payout_amount"),
+                    row.get("export_source"),
+                ),
+            )
+            inserted += 1
+            continue
+
+        if str(existing[0]) == str(row.get("row_hash")):
+            skipped += 1
+            continue
+
+        conn.execute(
+            f"""
+            UPDATE {quote_ident('shopify_payments')}
+            SET row_hash = ?, imported_at = ?, issued_at = ?, status = ?,
+                transaction_type = ?, net_amount = ?, gross_amount = ?, currency = ?,
+                recon_payout_date = ?, recon_payout_amount = ?, export_source = ?
+            WHERE shopify_payout_id = ?
+            """,
+            (
+                row.get("row_hash"),
+                imported_at,
+                row.get("issued_at"),
+                row.get("status"),
+                row.get("transaction_type"),
+                row.get("net_amount"),
+                row.get("gross_amount"),
+                row.get("currency"),
+                row.get("recon_payout_date"),
+                row.get("recon_payout_amount"),
+                row.get("export_source"),
+                pid,
+            ),
+        )
+        updated += 1
+
+    return ShopifyPaymentsImportStats(inserted=inserted, updated=updated, skipped=skipped)
 
 
 def clear_tiktok_payments(conn: sqlite3.Connection) -> int:
@@ -217,6 +350,49 @@ def import_shopify_deduped(conn: sqlite3.Connection, df: pd.DataFrame, imported_
                 table_cols.add(c)
         new_df.to_sql("shopify_orders", conn, if_exists="append", index=False)
     return DedupeStats(inserted=len(new_df), skipped=skipped)
+
+
+def enrich_shopify_orders_from_export(conn: sqlite3.Connection, df: pd.DataFrame) -> int:
+    """
+    Aggiorna campi anagrafici su ordini già in DB (re-import export dettagliato).
+    Sovrascrive solo colonne per cui il DataFrame ha valori non vuoti.
+    """
+    ensure_shopify_table(conn)
+    if df.empty:
+        return 0
+    table_cols = _table_columns(conn, "shopify_orders")
+    skip = {"shopify_order_id", "imported_at"}
+    enrich_cols = [c for c in df.columns if c not in skip and c in table_cols]
+    if not enrich_cols:
+        return 0
+    updated = 0
+    for _, row in df.iterrows():
+        try:
+            oid = int(row["shopify_order_id"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        sets: list[str] = []
+        vals: list[object] = []
+        for col in enrich_cols:
+            raw = row.get(col)
+            if raw is None or (isinstance(raw, float) and pd.isna(raw)):
+                continue
+            s = str(raw).strip()
+            if not s:
+                continue
+            sets.append(f"{quote_ident(col)} = ?")
+            vals.append(s)
+        if not sets:
+            continue
+        vals.append(oid)
+        cur = conn.execute(
+            f"UPDATE {quote_ident('shopify_orders')} SET {', '.join(sets)} "
+            f"WHERE {quote_ident('shopify_order_id')} = ?",
+            vals,
+        )
+        if cur.rowcount:
+            updated += int(cur.rowcount)
+    return updated
 
 
 def import_shopify_line_items_deduped(

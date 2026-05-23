@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Payout Shopify{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Payout Shopify Payments</h1>
+  <p class="muted">
+    Bonifici da Shopify Payments verso la banca. Import via API: duplicati saltati per <code>shopify_payout_id</code>.
+    Riconciliazione banca: <code>recon_payout_date</code> + <code>recon_payout_amount</code> → riferimento <code>SP:…</code>.
+  </p>
+  {% if flash_spsync %}
+  <p class="ok">{{ flash_spsync }}</p>
+  {% endif %}
+  {% if flash_spsync_err %}
+  <p class="err">Errore sync payout: {{ flash_spsync_err }}</p>
+  {% endif %}
+  <div class="bank-toolbar">
+    <form method="post" action="/shopify/sync-payments" class="js-wait-form" data-wait-message="Scaricamento payout Shopify…" style="margin:0;">
+      <input type="hidden" name="next_url" value="/browse/shopify_payments" />
+      <button type="submit" class="bank-btn-soft">Scarica payout (API)</button>
+    </form>
+    <form
+      method="get"
+      action="/browse/shopify_payments"
+      style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;"
+    >
+      <input type="hidden" name="page" value="1" />
+      <label for="from_date">Da</label>
+      <input id="from_date" type="date" name="from_date" value="{{ from_date }}" class="bank-input-light" />
+      <label for="to_date">A</label>
+      <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
+      <label for="page_size">Righe</label>
+      <input
+        id="page_size"
+        type="number"
+        name="page_size"
+        value="{{ page_size }}"
+        min="10"
+        max="200"
+        step="10"
+        class="bank-input-light"
+        style="width:4.25rem;"
+      />
+      <button type="submit" class="bank-btn-soft">Filtra</button>
+    </form>
+    {% if has_filters %}
+    <a href="/browse/shopify_payments?page_size={{ page_size }}&amp;nocookie=1" class="bank-link-soft">Azzera filtri</a>
+    {% elif work_year is not none %}
+    <span class="muted">Anno di lavoro {{ work_year }} (cookie)</span>
+    {% endif %}
+    <a href="/browse/bank_transactions" class="bank-link-soft">Banca</a>
+  </div>
+  <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>{% for cell in row %}<td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="pager">
+    {% if has_prev %}<a href="/browse/shopify_payments?page={{ page - 1 }}&amp;{{ sp_filter_qs }}">← Precedente</a>{% endif %}
+    {% if has_next %}<a href="/browse/shopify_payments?page={{ page + 1 }}&amp;{{ sp_filter_qs }}">Successiva →</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

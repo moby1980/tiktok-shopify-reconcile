@@ -6,6 +6,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from tiktok_shopify_reconcile.receipt_build import (
+    load_receipt_document,
+    order_year_and_iso,
+    uses_detailed_receipt_format,
+)
+from tiktok_shopify_reconcile.receipt_pdf import write_receipt_pdf_2026
+from tiktok_shopify_reconcile.database import ensure_shopify_table
 from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema, rebuild_reconciliation_detail_view
 
 
@@ -44,19 +51,26 @@ def create_receipt_for_shopify_order(
     data_dir: Path | None = None,
     year: int | None = None,
 ) -> ReceiptResult:
-    """Crea ricevuta (1:1 ordine Shopify). Anagrafica: solo nome da DB; P.IVA cliente da completare in export."""
+    """Crea ricevuta (1:1 ordine Shopify). Dal 2026: PDF dettagliato con righe e IVA 22%."""
     data_dir = data_dir or Path("data")
     conn = sqlite3.connect(db_path)
     try:
         ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
         row = conn.execute(
-            "SELECT shopify_order_id, order_name, customer_name, total_sales FROM shopify_orders WHERE shopify_order_id = ?",
+            """
+            SELECT shopify_order_id, order_name, customer_name, total_sales,
+                   order_date, paid_at, order_created_at
+            FROM shopify_orders WHERE shopify_order_id = ?
+            """,
             (shopify_order_id,),
         ).fetchone()
         if not row:
             raise ValueError(f"Ordine Shopify {shopify_order_id} non trovato")
-        _, order_name, customer_name, total_sales = row
-        y = year or datetime.now(timezone.utc).year
+        _, order_name, customer_name, total_sales, order_date, paid_at, order_created_at = row
+        order_y, _ = order_year_and_iso(order_date, paid_at, order_created_at)
+        y = year if year is not None else order_y
+
         existing = conn.execute(
             "SELECT id, regiva_year, regiva_number, pdf_relpath FROM receipts WHERE shopify_order_id = ?",
             (shopify_order_id,),
@@ -72,9 +86,6 @@ def create_receipt_for_shopify_order(
             )
 
         regiva_n = _next_regiva(conn, y)
-        gross = float(total_sales) if total_sales is not None else 0.0
-        net = round(gross / 1.22, 2)
-        vat = round(gross - net, 2)
         on = str(order_name) if order_name else f"#{shopify_order_id}"
         slug = _safe_filename_part(on.replace("#", ""))
         rel_dir = Path("ricevute") / str(y)
@@ -83,15 +94,25 @@ def create_receipt_for_shopify_order(
         out_abs = (data_dir / full_rel).resolve()
         out_abs.parent.mkdir(parents=True, exist_ok=True)
 
-        _write_receipt_pdf(
-            out_abs,
-            regiva_number=regiva_n,
-            order_label=on,
-            customer_name=str(customer_name or ""),
-            net=net,
-            vat=vat,
-            gross=gross,
-        )
+        if uses_detailed_receipt_format(order_y):
+            doc = load_receipt_document(
+                conn, shopify_order_id, regiva_number=regiva_n, regiva_year=y
+            )
+            write_receipt_pdf_2026(out_abs, doc)
+            net, vat, gross = doc.total_net, doc.total_vat, doc.total_gross
+        else:
+            gross = float(total_sales) if total_sales is not None else 0.0
+            net = round(gross / 1.22, 2)
+            vat = round(gross - net, 2)
+            _write_receipt_pdf_legacy(
+                out_abs,
+                regiva_number=regiva_n,
+                order_label=on,
+                customer_name=str(customer_name or ""),
+                net=net,
+                vat=vat,
+                gross=gross,
+            )
 
         now = datetime.now(timezone.utc).isoformat()
         cur = conn.execute(
@@ -145,7 +166,7 @@ def create_receipt_for_shopify_order(
     )
 
 
-def _write_receipt_pdf(
+def _write_receipt_pdf_legacy(
     path: Path,
     *,
     regiva_number: int,
