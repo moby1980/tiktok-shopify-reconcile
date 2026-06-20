@@ -37,6 +37,7 @@
         <th>ordini_shopify</th>
         <th>payment_id_tt</th>
         <th>fee_tt</th>
+        <th>reg PN</th>
         <th>riferimento_riconciliazione</th>
       </tr>
     </thead>
@@ -52,16 +53,15 @@
         <td>{{ row.credit if row.credit is not none else "" }}</td>
         <td>
           {% if row.shopify_order_links %}
-          {% for oid, label in row.shopify_order_links %}<a href="/shopify/order/{{ oid }}">{{ label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+          {% for oid, label in row.shopify_order_links %}{% if oid %}<a href="/shopify/order/{{ oid }}">{{ label }}</a>{% else %}{{ label }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}
           {% else %}
           {{ row.shopify_order_labels if row.shopify_order_labels else "" }}
           {% endif %}
         </td>
         <td>{{ row.tiktok_payment_ids if row.tiktok_payment_ids else "" }}</td>
         <td>{{ row.tiktok_fee_amount if row.tiktok_fee_amount is not none else "" }}</td>
-        <td>
-          {{ row.reconcile_ref }}
-        </td>
+        <td>{{ row.reg_iva }}</td>
+        <td>{{ row.reconcile_ref }}</td>
       </tr>
     {% endfor %}
     </tbody>

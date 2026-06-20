@@ -44,6 +44,14 @@ tiktok-shopify-web
 
 Apri nel browser **http://127.0.0.1:8765** (porta modificabile con variabile d’ambiente `TSR_PORT`). Puoi caricare CSV Shopify + XLSX TikTok, oppure usare i link per sfogliare tabelle e la vista di riconciliazione.
 
+Nella pagina **Banca** (`/browse/bank_transactions`) sono disponibili:
+
+- ricerca testuale (data, descrizione, importi, periodo, riferimento)
+- colonna `progressivo` ordinata per data contabile/valuta (indipendente dall’ordine di import)
+- date in formato italiano (`data_contabile`, `data_valuta`)
+- campo editabile `riferimento_riconciliazione` per annotare ricevute/fatture abbinate (salvataggio con **Salva** in alto, per la pagina corrente)
+- link **Stampa PDF** (vista stampabile `bank_print`, da salvare in PDF dal browser)
+
 Variabili utili:
 
 - `TSR_DB` — percorso del database (default `data/reconcile.db`)
@@ -112,7 +120,7 @@ tiktok-shopify-import receipt --db data\reconcile.db --shopify-order-id 70420702
 - `shopify_orders` — una riga per ordine Shopify, `tiktok_order_id` dai tag, `imported_at`
 - `tiktok_order_details`, `tiktok_payments` — colonne normalizzate in `snake_case`, più `row_hash`, `imported_at`
 - `reconciliation_orders` — `tiktok_principal_payment_date` / `tiktok_principal_payment_amount` (**payment principale**: max importo, a parità data più recente), `match_status`
-- `bank_transactions` — movimenti da PDF
+- `bank_transactions` — movimenti da PDF, più eventuale `reconcile_ref` (nota libera per riferimento riconciliazione)
 - `reconciliation_matches` — FK verso banca e ricevuta, note, flag ambiguo, differenza importi
 - `receipts` — REGIVA, path PDF
 - `reconciliation_detail` — vista unificata

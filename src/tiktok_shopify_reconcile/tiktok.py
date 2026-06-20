@@ -676,29 +676,29 @@ def load_tiktok_workbook(
     payments_amount_column: str | None = None,
     payments_order_id_column: str | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, str, str, str | None, str | None, str | None, str | None]:
-    xls = pd.ExcelFile(path)
-    names = list(xls.sheet_names)
+    with pd.ExcelFile(path) as xls:
+        names = list(xls.sheet_names)
 
-    orders_name = _pick_sheet(
-        names,
-        [order_details_sheet] if order_details_sheet else None,
-        ("order details", "order_details", "orders", "order detail"),
-    )
-    payments_name = _pick_sheet(
-        names,
-        [payments_sheet] if payments_sheet else None,
-        ("payments", "payment", "payements", "settlements"),
-        exclude=frozenset({orders_name}),
-    )
-
-    if payments_name == orders_name:
-        raise ValueError(
-            f"Orders and payments resolved to the same sheet {orders_name!r}. "
-            "Pass --order-sheet and --payments-sheet explicitly."
+        orders_name = _pick_sheet(
+            names,
+            [order_details_sheet] if order_details_sheet else None,
+            ("order details", "order_details", "orders", "order detail"),
+        )
+        payments_name = _pick_sheet(
+            names,
+            [payments_sheet] if payments_sheet else None,
+            ("payments", "payment", "payements", "settlements"),
+            exclude=frozenset({orders_name}),
         )
 
-    orders_raw = pd.read_excel(xls, sheet_name=orders_name)
-    payments_raw = pd.read_excel(xls, sheet_name=payments_name)
+        if payments_name == orders_name:
+            raise ValueError(
+                f"Orders and payments resolved to the same sheet {orders_name!r}. "
+                "Pass --order-sheet and --payments-sheet explicitly."
+            )
+
+        orders_raw = pd.read_excel(xls, sheet_name=orders_name)
+        payments_raw = pd.read_excel(xls, sheet_name=payments_name)
 
     orders = normalize_dataframe_columns(orders_raw)
     payments = normalize_dataframe_columns(payments_raw)
@@ -707,11 +707,19 @@ def load_tiktok_workbook(
 
     oid_orders = guess_tiktok_order_id_column(orders)
     if payments_order_id_column:
-        oid_payments = resolve_payments_sheet_column(
-            payments,
-            payments_order_id_column,
-            what="Order ID TikTok nel foglio Payments (→ tiktok_order_id)",
-        )
+        try:
+            oid_payments = resolve_payments_sheet_column(
+                payments,
+                payments_order_id_column,
+                what="Order ID TikTok nel foglio Payments (→ tiktok_order_id)",
+            )
+        except ValueError:
+            _log.warning(
+                "TikTok Payments: Order ID richiesto (%r) ma non trovato nel foglio Payments. "
+                "Procedo senza tiktok_order_id diretto da tiktok_payments.",
+                payments_order_id_column,
+            )
+            oid_payments = guess_tiktok_order_id_column(payments)
     else:
         oid_payments = guess_tiktok_order_id_column(payments)
 

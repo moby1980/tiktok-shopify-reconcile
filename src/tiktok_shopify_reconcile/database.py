@@ -167,6 +167,7 @@ class ShopifyPaymentsImportStats:
 
 
 def ensure_shopify_payments_table(conn: sqlite3.Connection) -> None:
+    ensure_shopify_payout_transactions_table(conn)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS shopify_payments (
@@ -203,6 +204,145 @@ def clear_shopify_payments(conn: sqlite3.Connection) -> int:
     n = int(conn.execute(f"SELECT COUNT(*) FROM {quote_ident('shopify_payments')}").fetchone()[0])
     conn.execute(f"DELETE FROM {quote_ident('shopify_payments')}")
     return n
+
+
+@dataclass
+class ShopifyPayoutTransactionsImportStats:
+    inserted: int
+    updated: int
+    skipped: int
+
+
+def ensure_shopify_payout_transactions_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS shopify_payout_transactions (
+          balance_transaction_id TEXT NOT NULL PRIMARY KEY,
+          row_hash TEXT NOT NULL,
+          imported_at TEXT NOT NULL,
+          shopify_payout_id TEXT,
+          source_order_transaction_id TEXT,
+          shopify_order_id TEXT,
+          order_name TEXT,
+          transaction_type TEXT,
+          source_type TEXT,
+          source_id TEXT,
+          amount REAL,
+          fee_amount REAL,
+          net_amount REAL,
+          currency TEXT,
+          transaction_date TEXT,
+          adjustment_reason TEXT,
+          export_source TEXT
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_shopify_payout_tx_payout
+        ON shopify_payout_transactions(shopify_payout_id);
+        """
+    )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_shopify_payout_tx_order
+        ON shopify_payout_transactions(shopify_order_id);
+        """
+    )
+
+
+def import_shopify_payout_transactions_upsert(
+    conn: sqlite3.Connection,
+    rows: list[dict[str, object]],
+    imported_at: str,
+) -> ShopifyPayoutTransactionsImportStats:
+    """Inserisce o aggiorna righe balance transaction (dedupe per ``balance_transaction_id``)."""
+    ensure_shopify_payout_transactions_table(conn)
+    if not rows:
+        return ShopifyPayoutTransactionsImportStats(0, 0, 0)
+
+    inserted = updated = skipped = 0
+    for row in rows:
+        bt_id = str(row.get("balance_transaction_id") or "").strip()
+        if not bt_id:
+            continue
+        existing = conn.execute(
+            f"SELECT row_hash FROM {quote_ident('shopify_payout_transactions')} "
+            f"WHERE balance_transaction_id = ?",
+            (bt_id,),
+        ).fetchone()
+        if existing is None:
+            conn.execute(
+                f"""
+                INSERT INTO {quote_ident('shopify_payout_transactions')} (
+                  balance_transaction_id, row_hash, imported_at, shopify_payout_id,
+                  source_order_transaction_id, shopify_order_id, order_name,
+                  transaction_type, source_type, source_id, amount, fee_amount,
+                  net_amount, currency, transaction_date, adjustment_reason, export_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    bt_id,
+                    row.get("row_hash"),
+                    imported_at,
+                    row.get("shopify_payout_id"),
+                    row.get("source_order_transaction_id"),
+                    row.get("shopify_order_id"),
+                    row.get("order_name"),
+                    row.get("transaction_type"),
+                    row.get("source_type"),
+                    row.get("source_id"),
+                    row.get("amount"),
+                    row.get("fee_amount"),
+                    row.get("net_amount"),
+                    row.get("currency"),
+                    row.get("transaction_date"),
+                    row.get("adjustment_reason"),
+                    row.get("export_source"),
+                ),
+            )
+            inserted += 1
+            continue
+
+        if str(existing[0]) == str(row.get("row_hash")):
+            skipped += 1
+            continue
+
+        conn.execute(
+            f"""
+            UPDATE {quote_ident('shopify_payout_transactions')}
+            SET row_hash = ?, imported_at = ?, shopify_payout_id = ?,
+                source_order_transaction_id = ?, shopify_order_id = ?, order_name = ?,
+                transaction_type = ?, source_type = ?, source_id = ?, amount = ?,
+                fee_amount = ?, net_amount = ?, currency = ?, transaction_date = ?,
+                adjustment_reason = ?, export_source = ?
+            WHERE balance_transaction_id = ?
+            """,
+            (
+                row.get("row_hash"),
+                imported_at,
+                row.get("shopify_payout_id"),
+                row.get("source_order_transaction_id"),
+                row.get("shopify_order_id"),
+                row.get("order_name"),
+                row.get("transaction_type"),
+                row.get("source_type"),
+                row.get("source_id"),
+                row.get("amount"),
+                row.get("fee_amount"),
+                row.get("net_amount"),
+                row.get("currency"),
+                row.get("transaction_date"),
+                row.get("adjustment_reason"),
+                row.get("export_source"),
+                bt_id,
+            ),
+        )
+        updated += 1
+
+    return ShopifyPayoutTransactionsImportStats(
+        inserted=inserted, updated=updated, skipped=skipped
+    )
 
 
 def import_shopify_payments_upsert(

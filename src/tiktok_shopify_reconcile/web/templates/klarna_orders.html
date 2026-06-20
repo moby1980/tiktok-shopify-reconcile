@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Klarna ordini · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<style>
+  tr.klarna-suggest td { background: #fde8e8; }
+  tr.klarna-suggest td:first-child { border-left: 4px solid #c12; }
+  tr.klarna-linked td { background: #eefaf3; }
+</style>
+<div class="card">
+  <h1>Klarna — ordini</h1>
+  <p class="muted">
+    Molti pagamenti Klarna arrivano da <strong>TikTok</strong>: nel CSV spesso non c’è <code>#NNNN</code> Shopify.
+    Proposta automatica = stesso <strong>importo lordo</strong> (es. 249,84 €) e <strong>data vendita</strong> (±5 gg).
+    Righe <span style="background:#fde8e8;padding:0 0.35rem;border-left:3px solid #c12;">rosse</span>: conferma, rifiuta, oppure scrivi l’ordine a mano (<code>VS-1004</code>).
+  </p>
+  <div class="bank-toolbar" style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+    <form method="get" action="/browse/klarna_orders" style="display:flex; gap:0.5rem; flex-wrap:wrap; margin:0;">
+      <input type="hidden" name="page" value="1" />
+      <input type="hidden" name="page_size" value="{{ page_size }}" />
+      {% if suggested_only %}<input type="hidden" name="suggested" value="1" />{% endif %}
+      <label for="q">Ricerca</label>
+      <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" />
+      <button type="submit" class="bank-btn-soft">Cerca</button>
+    </form>
+    <a href="/browse/klarna_orders?suggested=1" class="bank-link-soft">Solo da confermare</a>
+    <a href="/browse/klarna_orders" class="bank-link-soft">Tutti</a>
+    <a href="/browse/klarna_settlements" class="bank-link-soft">Payout</a>
+    <form method="post" action="/klarna/run-match" class="js-wait-form" data-wait-message="Ricalcolo proposte…" style="margin:0;">
+      <input type="hidden" name="next_url" value="{{ klarna_orders_return_url }}" />
+      <button type="submit" class="bank-btn-soft">Ricalcola match</button>
+    </form>
+  </div>
+  {% if klarna_match_msg %}<p class="ok">{{ klarna_match_msg }}</p>{% endif %}
+  {% if klarna_match_err %}<p class="err">{{ klarna_match_err }}</p>{% endif %}
+  <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>Payout</th>
+          <th>Rif. Klarna</th>
+          <th>Ref. CSV</th>
+          <th>Vendita</th>
+          <th>Fee</th>
+          <th>Data vendita</th>
+          <th>Stato</th>
+          <th>Proposta Shopify</th>
+          <th>Collega ordine</th>
+          <th>Azioni</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr class="{% if row.needs_review %}klarna-suggest{% elif row.shopify_order_id %}klarna-linked{% endif %}">
+          <td>{{ row.payout_date_it or row.payout_date }}</td>
+          <td><code>{{ row.payment_reference }}</code></td>
+          <td>{{ row.shopify_order_name or row.short_order_id or "—" }}</td>
+          <td>{{ row.sale_amount }}</td>
+          <td>{{ row.fee_amount }}</td>
+          <td>{{ row.sale_day or "" }}</td>
+          <td>
+            {% if row.shopify_order_id %}
+              <a href="/shopify/order/{{ row.shopify_order_id }}">{{ row.linked_order_name or row.shopify_order_id }}</a>
+              {% if row.shopify_match_status == 'manual' %}<span class="muted"> (manuale)</span>{% endif %}
+            {% elif row.needs_review %}
+              {% if row.is_ambiguous %}<span class="err">più candidati</span>{% else %}<span class="err">da confermare</span>{% endif %}
+            {% elif row.shopify_match_status == 'rejected' %}scartato
+            {% else %}—{% endif %}
+          </td>
+          <td>
+            {% if row.shopify_candidate_id and not row.shopify_order_id %}
+              <a href="/shopify/order/{{ row.shopify_candidate_id }}">{{ row.cand_order_name or row.shopify_candidate_id }}</a>
+              · {{ row.cand_total_sales }} €
+              {% if row.cand_day %} · {{ row.cand_day }}{% endif %}
+            {% elif row.shopify_order_id %}—
+            {% else %}—{% endif %}
+          </td>
+          <td>
+            {% if not row.shopify_order_id %}
+            <form method="post" action="/klarna/link-order" style="display:flex;gap:0.35rem;margin:0;align-items:center;">
+              <input type="hidden" name="klarna_order_id" value="{{ row.id }}" />
+              <input type="hidden" name="next_url" value="{{ klarna_orders_return_url }}" />
+              <input type="text" name="shopify_ref" value="{{ row.cand_order_name or '' }}" placeholder="VS-1004" class="bank-input-light" style="min-width:7rem;" />
+              <button type="submit" class="bank-btn-soft">Salva</button>
+            </form>
+            {% else %}—{% endif %}
+          </td>
+          <td>
+            {% if row.needs_review %}
+            <form method="post" action="/klarna/confirm-order" style="display:inline;margin:0;">
+              <input type="hidden" name="klarna_order_id" value="{{ row.id }}" />
+              <input type="hidden" name="next_url" value="{{ klarna_orders_return_url }}" />
+              <button type="submit" class="bank-btn-soft">Conferma</button>
+            </form>
+            <form method="post" action="/klarna/reject-order" style="display:inline;margin:0;">
+              <input type="hidden" name="klarna_order_id" value="{{ row.id }}" />
+              <input type="hidden" name="next_url" value="{{ klarna_orders_return_url }}" />
+              <button type="submit" class="bank-link-soft">Rifiuta</button>
+            </form>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p style="margin-top:1rem;">
+    {% if has_prev %}<a href="/browse/klarna_orders?page={{ page - 1 }}&amp;page_size={{ page_size }}&amp;q={{ q | urlencode }}{% if suggested_only %}&amp;suggested=1{% endif %}">← Precedente</a>{% endif %}
+    {% if has_next %}<a href="/browse/klarna_orders?page={{ page + 1 }}&amp;page_size={{ page_size }}&amp;q={{ q | urlencode }}{% if suggested_only %}&amp;suggested=1{% endif %}">Successiva →</a>{% endif %}
+  </p>
+</div>
+{% endblock %}

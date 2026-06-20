@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block title %}Attività · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Attività</h1>
+  <p class="muted">Kanban: nuove attività, in corso e terminate. Reminder e note nella scheda dettaglio.</p>
+  {% if flash_ok %}<p class="ok">{{ flash_ok }}</p>{% endif %}
+  {% if flash_err %}<p class="err">{{ flash_err }}</p>{% endif %}
+
+  <div class="activity-stats">
+    {% if counts.overdue %}<span class="activity-badge activity-badge--overdue">{{ counts.overdue }} in ritardo</span>{% endif %}
+    {% if counts.reminders_today %}<span class="activity-badge activity-badge--note">{{ counts.reminders_today }} reminder</span>{% endif %}
+  </div>
+
+  <form method="post" action="/attivita/create" class="bank-toolbar activity-create-form">
+    <label for="act_title">Titolo</label>
+    <input id="act_title" type="text" name="title" required maxlength="300" class="bank-input-light" style="min-width:18rem;" placeholder="Es. Verificare reso ordine #1234" />
+    <label for="act_priority">Priorità</label>
+    <select id="act_priority" name="priority" class="bank-input-light">
+      <option value="alta">Alta</option>
+      <option value="media" selected>Media</option>
+      <option value="bassa">Bassa</option>
+    </select>
+    <label for="act_due">Scadenza</label>
+    <input id="act_due" type="date" name="due_date" class="bank-input-light" />
+    <button type="submit" class="bank-btn-soft">Nuova attività</button>
+  </form>
+
+  <div class="activity-workspace" id="activity-workspace">
+    <div class="activity-tab-headers" role="tablist">
+      <button type="button" class="activity-tab-header activity-tab-header--nuovo is-active" role="tab" aria-selected="true" aria-controls="panel-nuovo" id="tab-nuovo" data-tab="nuovo">
+        <span class="activity-tab-title">Nuovo</span>
+        <span class="activity-zone-count">{{ counts.nuovo }}</span>
+      </button>
+      <button type="button" class="activity-tab-header activity-tab-header--corso" role="tab" aria-selected="false" aria-controls="panel-in-corso" id="tab-in-corso" data-tab="in-corso">
+        <span class="activity-tab-title">In corso</span>
+        <span class="activity-zone-count">{{ counts.in_corso }}</span>
+      </button>
+      <button type="button" class="activity-tab-header activity-tab-header--done" role="tab" aria-selected="false" aria-controls="panel-terminato" id="tab-terminato" data-tab="terminato">
+        <span class="activity-tab-title">Terminato</span>
+        <span class="activity-zone-count">{{ counts.terminato }}</span>
+      </button>
+    </div>
+
+    <div class="activity-tab-panels">
+      {% for col in columns %}
+      <section
+        id="panel-{{ col.tab_id }}"
+        class="activity-tab-panel activity-zone activity-zone--{{ col.status }} {% if loop.first %}is-open{% endif %}"
+        role="tabpanel"
+        aria-labelledby="tab-{{ col.tab_id }}"
+        data-tab="{{ col.tab_id }}"
+        {% if not loop.first %}hidden{% endif %}
+      >
+        <p class="activity-zone-label">
+          <span class="activity-badge activity-badge--{{ col.status }}">{{ activity_status_label(col.status) }}</span>
+        </p>
+        <div class="activity-zone-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Titolo</th><th>Priorità</th><th>Scadenza</th><th>Note</th><th>Aggiornato</th><th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for a in col.rows %}
+              <tr class="{% if a.overdue %}activity-row--overdue{% endif %}">
+                <td>
+                  <a href="/attivita/{{ a.id }}">{{ a.title }}</a>
+                  {% if a.overdue %}<span class="activity-badge activity-badge--overdue">Ritardo</span>{% endif %}
+                </td>
+                <td><span class="activity-badge activity-badge--{{ a.priority }}">{{ activity_priority_label(a.priority) }}</span></td>
+                <td>{{ a.due_date or "—" }}</td>
+                <td class="muted">{{ a.note_count or 0 }}</td>
+                <td class="muted">{{ (a.updated_at or "")[:16] }}</td>
+                <td style="white-space:nowrap;">
+                  <a href="/attivita/{{ a.id }}" class="bank-link-soft">Apri</a>
+                  {% if col.status == 'nuovo' %}
+                  · <form method="post" action="/attivita/{{ a.id }}/status" style="display:inline;margin:0;">
+                      <input type="hidden" name="status" value="in_corso" />
+                      <button type="submit" class="bank-link-soft activity-inline-btn">Inizia</button>
+                    </form>
+                  {% elif col.status == 'in_corso' %}
+                  · <form method="post" action="/attivita/{{ a.id }}/status" style="display:inline;margin:0;">
+                      <input type="hidden" name="status" value="terminato" />
+                      <button type="submit" class="bank-link-soft activity-inline-btn">Termina</button>
+                    </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% else %}
+              <tr><td colspan="6" class="muted">Nessuna attività.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<style>
+  .activity-stats { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.5rem 0 1rem; }
+  .activity-create-form {
+    margin-bottom: 1.25rem;
+    padding: 0.85rem 1rem;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+  }
+  .activity-workspace { margin-top: 0.5rem; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; }
+  .activity-tab-headers {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .activity-tab-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.65rem 0.85rem;
+    border: none;
+    border-right: 1px solid rgba(0,0,0,0.08);
+    cursor: pointer;
+    font-size: 0.9rem;
+    font-weight: 600;
+    text-align: left;
+    transition: background 0.15s, color 0.15s;
+  }
+  .activity-tab-header:last-child { border-right: none; }
+  .activity-tab-header:not(.is-active) { opacity: 0.88; }
+  .activity-tab-header:not(.is-active):hover { opacity: 1; filter: brightness(1.08); }
+  .activity-zone-count {
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    background: rgba(255,255,255,0.22);
+    color: inherit;
+  }
+  .activity-tab-panel { display: none; padding: 0.85rem 1rem 1rem; }
+  .activity-tab-panel.is-open { display: block; }
+  .activity-zone-label { margin: 0 0 0.65rem; }
+  .activity-badge { margin-left: 0.25rem; }
+  .activity-inline-btn {
+    border: none;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: #0369a1;
+    cursor: pointer;
+    text-decoration: underline;
+  }
+  @media (max-width: 700px) {
+    .activity-tab-headers { grid-template-columns: 1fr; }
+    .activity-tab-header { border-right: none; border-bottom: 1px solid rgba(0,0,0,0.08); }
+    .activity-tab-headers .activity-tab-header:last-child { border-bottom: none; }
+  }
+</style>
+<script>
+(function () {
+  var tabs = ["nuovo", "in-corso", "terminato"];
+  var headers = document.querySelectorAll(".activity-tab-header");
+  var panels = document.querySelectorAll(".activity-tab-panel");
+
+  function openTab(id) {
+    if (tabs.indexOf(id) === -1) id = "nuovo";
+    headers.forEach(function (btn) {
+      var active = btn.dataset.tab === id;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    panels.forEach(function (panel) {
+      var active = panel.dataset.tab === id;
+      panel.classList.toggle("is-open", active);
+      panel.hidden = !active;
+    });
+    if (location.hash !== "#" + id) {
+      history.replaceState(null, "", "#" + id);
+    }
+  }
+
+  headers.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      openTab(btn.dataset.tab);
+    });
+  });
+
+  var hash = (location.hash || "").replace(/^#/, "");
+  openTab(hash || "nuovo");
+  window.addEventListener("hashchange", function () {
+    openTab((location.hash || "").replace(/^#/, "") || "nuovo");
+  });
+})();
+</script>
+{% endblock %}

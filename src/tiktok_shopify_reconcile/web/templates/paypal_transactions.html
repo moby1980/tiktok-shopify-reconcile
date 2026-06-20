@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}PayPal · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>paypal_transactions</h1>
+  <p class="muted">
+    Estratto conto PayPal (API). Gli incassi ordine restano qui fino al trasferimento verso banca;
+    la riconciliazione ordine avviene su queste righe (non sulla banca).
+  </p>
+  <div class="bank-toolbar" style="display:flex; flex-direction:column; gap:0.5rem; align-items:flex-start;">
+    <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+      <form method="get" action="/browse/paypal_transactions" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+        <input type="hidden" name="page" value="1" />
+        <input type="hidden" name="page_size" value="{{ page_size }}" />
+        <input type="hidden" name="apply_filter" value="1" />
+        <label for="from_date">Da</label>
+        <input id="from_date" type="date" name="from_date" value="{{ from_date }}" class="bank-input-light" />
+        <label for="to_date">A</label>
+        <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
+        <label for="q">Ricerca</label>
+        <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:420px;" />
+        <button type="submit" class="bank-btn-soft">Filtra</button>
+        <a href="{{ pp_reset_url }}" class="bank-link-soft" title="Ripristina 01/01–31/12 dell'anno in header">Anno intero</a>
+      </form>
+    </div>
+    <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+      <form method="post" action="/paypal/sync-statement" class="js-wait-form" data-wait-message="Scaricamento estratto PayPal…" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+        <input type="hidden" name="next_url" value="{{ paypal_return_url }}" />
+        <label for="paypal_since">Sync da</label>
+        <input id="paypal_since" type="date" name="since_date" class="bank-input-light" />
+        <button type="submit" class="bank-btn-soft">Sync da data</button>
+        <button type="submit" name="full_history" value="1" class="bank-btn-soft" title="Massimo ~3 anni (limite API PayPal)">
+          Sync storico (3 anni)
+        </button>
+      </form>
+      <form method="post" action="/paypal/run-match" class="js-wait-form" data-wait-message="Riconciliazione PayPal…" style="margin:0;">
+        <input type="hidden" name="next_url" value="{{ paypal_return_url }}" />
+        <button type="submit" class="bank-btn-soft">Riconcilia PayPal</button>
+      </form>
+      <button type="submit" form="paypal-refs-form" class="bank-btn-soft">Salva reg PN</button>
+    </div>
+  </div>
+  {% if paypal_sync_msg %}
+  <p class="ok">{{ paypal_sync_msg }}</p>
+  {% endif %}
+  {% if paypal_sync_err %}
+  <p class="err">Errore sync PayPal: {{ paypal_sync_err }}</p>
+  {% endif %}
+  {% if paypal_match_msg %}
+  <p class="ok">{{ paypal_match_msg }}</p>
+  {% endif %}
+  {% if paypal_match_err %}
+  <p class="err">Errore riconciliazione PayPal: {{ paypal_match_err }}</p>
+  {% endif %}
+
+  <form id="paypal-refs-form" method="post" action="/paypal/update-refs-bulk" class="js-wait-form js-unsaved-guard" data-wait-message="Salvataggio reg PN…">
+    <input type="hidden" name="page" value="{{ page }}" />
+    <input type="hidden" name="page_size" value="{{ page_size }}" />
+    <input type="hidden" name="q" value="{{ q }}" />
+    {% if pp_custom_filter %}<input type="hidden" name="apply_filter" value="1" />{% endif %}
+    {% if from_date %}<input type="hidden" name="from_date" value="{{ from_date }}" />{% endif %}
+    {% if to_date %}<input type="hidden" name="to_date" value="{{ to_date }}" />{% endif %}
+
+    <p class="muted">
+      Pagina {{ page }}, {{ page_size }} righe.
+      {% if work_year_filter_active %}
+      {% if pp_custom_filter %}Filtro personalizzato attivo{% else %}Anno intero <strong>{{ work_year }}</strong>{% endif %}
+      ({{ from_date }} – {{ to_date }}).
+      {% endif %}
+    </p>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:56px;">n.</th>
+            <th>data</th>
+            <th>valuta</th>
+            <th>descrizione</th>
+            <th>debit</th>
+            <th>credit</th>
+            <th>codice</th>
+            <th>invoice</th>
+            <th>ordini_shopify</th>
+            <th>reg PN</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for row in rows %}
+          <tr>
+            <td>{{ row.progressivo }}</td>
+            <td>{{ row.data_contabile }}</td>
+            <td>{{ row.data_valuta }}</td>
+            <td>{{ row.description }}</td>
+            <td>{{ row.debit if row.debit is not none else "" }}</td>
+            <td>{{ row.credit if row.credit is not none else "" }}</td>
+            <td>
+              {{ row.transaction_event_code }}
+              {% if row.is_payout_transfer %}<span class="muted"> · trasf.</span>{% endif %}
+            </td>
+            <td>{{ row.invoice_id if row.invoice_id else "" }}</td>
+            <td>
+              {% if row.shopify_order_links %}
+                {% for oid, label in row.shopify_order_links %}
+                {% if oid %}
+                <a href="/shopify/order/{{ oid }}">{{ label }}</a>{% else %}{{ label }}{% endif %}{% if not loop.last %} · {% endif %}
+                {% endfor %}
+              {% else %}
+                {{ row.shopify_order_labels if row.shopify_order_labels else "" }}
+              {% endif %}
+            </td>
+            <td class="bank-ref-col">
+              <input type="text" name="regiva_{{ row.id }}" value="{{ row.reg_iva }}" class="bank-input-light" autocomplete="off" />
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </form>
+
+  <div class="pager">
+    {% if has_prev %}
+    <a href="/browse/paypal_transactions?page={{ page - 1 }}&amp;page_size={{ page_size }}&amp;q={{ q | urlencode }}{% if pp_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}">← Precedente</a>
+    {% endif %}
+    {% if has_next %}
+    <a href="/browse/paypal_transactions?page={{ page + 1 }}&amp;page_size={{ page_size }}&amp;q={{ q | urlencode }}{% if pp_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}">Successiva →</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

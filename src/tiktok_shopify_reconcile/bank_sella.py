@@ -33,38 +33,59 @@ _MOVEMENT2 = re.compile(
     r"^(\d{2}\s+\d{2}\s+\d{2})\s+(\d{2}\s+\d{2}\s+\d{2})\s+(.+?)\s+([\d\.]+,\d{1,2})\s*$"
 )
 _MOVEMENT_COMPACT = re.compile(r"^(\d{6})\s+(\d{6})\s+(.+?)\s+([\d\.]+,\d{1,2})\s*$")
+# Pagine 2+ PDF Sella: «13 03 25 13 03 25 DESCRIZIONE 85,82 128» (numero pagina opzionale)
+_MOVEMENT_SPACED = re.compile(
+    r"^(\d{2})\s+(\d{2})\s+(\d{2})\s+(\d{2})\s+(\d{2})\s+(\d{2})\s+(.+?)\s+([\d\.]+,\d{1,2})(?:\s+\d+)?\s*$",
+    re.IGNORECASE,
+)
 _SALDO = re.compile(
     r"^(\d{2}\s+\d{2}\s+\d{2})\s+SALDO\s.+?\s+([\d\.]+,\d{2})\s*$",
     re.IGNORECASE,
 )
 
 
+def _desc_key(description: str) -> str:
+    """Normalizza la descrizione: il PDF Sella spesso concatena le parole senza spazi."""
+    return re.sub(r"\s+", "", (description or "").strip().upper())
+
+
 def _classify_debit_credit(description: str, amount: float) -> tuple[float | None, float | None]:
-    d = description.strip().upper()
+    d = _desc_key(description)
     if d.startswith("SALDO"):
         return None, None
     # Entrate (incassi)
-    if d.startswith("BONIFICO DALL'ESTERO") or d.startswith("BONIFICO DA "):
+    if d.startswith("BONIFICODALL'ESTERO") or d.startswith("BONIFICODA"):
         return None, amount
     # Uscite tipiche
-    if d.startswith("BONIFICO A "):
+    if d.startswith("BONIFICOA"):
         return amount, None
-    if d.startswith("COMMISSIONI"):
+    if d.startswith("TRASFERIM") and "ALL'ESTERO" in d:
         return amount, None
-    if d.startswith("PAGAMENTO POS") or d.startswith("PAGAMENTO VISA") or d.startswith(
-        "PAGAMENTO SORGENIA"
+    if "CASSAAUTOMATICA" in d or ("CASSA" in d and "AUTOMATICA" in d and "ATM" in d):
+        return amount, None
+    if d.startswith("COMMISSIONI") or d.startswith("COMMISSIONE"):
+        return amount, None
+    if (
+        d.startswith("PAGAMENTOPOS")
+        or d.startswith("PAGAMENTOVISA")
+        or d.startswith("PAGAMENTOSORGENIA")
     ):
         return amount, None
-    if d.startswith("PAGAMENTO PAYPAL"):
+    if d.startswith("PAGAMENTOPAYPAL"):
         return amount, None
-    if d.startswith("PAGAMENTO ") and "SHOPIFY" in d:
+    if d.startswith("PAGAMENTO") and "SHOPIFY" in d:
         return amount, None
-    if "VALORI BOLLATI" in d or "SPESE TENUTA" in d or "QUOTA BANCOMAT" in d:
+    if (
+        "VALORIBOLLATI" in d
+        or "SPESETENUTA" in d
+        or "SPESETENUTADELCONTO" in d
+        or "QUOTABANCOMAT" in d
+        or "CANONEDELCONTO" in d
+    ):
         return amount, None
-    if d.startswith("PAGAMENTO ") and not d.startswith("PAGAMENTO VISA"):
+    if d.startswith("PAGAMENTO") and not d.startswith("PAGAMENTOVISA"):
         return amount, None
-    # default: tratta come uscita se contiene PAGAMENTO
-    if "PAGAMENTO" in d[:20]:
+    if "PAGAMENTO" in d[:24]:
         return amount, None
     return None, amount
 
@@ -102,13 +123,22 @@ def parse_sella_statement_text(full_text: str) -> list[BankMovement]:
 
         m = _MOVEMENT2.match(line)
         compact = False
+        spaced = False
         if not m:
             m = _MOVEMENT_COMPACT.match(line)
             compact = m is not None
         if not m:
+            m = _MOVEMENT_SPACED.match(line)
+            spaced = m is not None
+        if not m:
             print("[bank-parse] skip: regex no-match")
             continue
-        dc_raw, vv_raw, desc, amt_raw = m.groups()
+        if spaced:
+            d1, m1, y1, d2, m2, y2, desc, amt_raw = m.groups()
+            dc_raw = f"{d1} {m1} {y1}"
+            vv_raw = f"{d2} {m2} {y2}"
+        else:
+            dc_raw, vv_raw, desc, amt_raw = m.groups()
         try:
             amt = _parse_it_amount(amt_raw)
         except ValueError:

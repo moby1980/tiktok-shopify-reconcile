@@ -1,0 +1,392 @@
+{% extends "base.html" %}
+{% block title %}Spedizioni · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Etichette di spedizione</h1>
+  <p class="muted">
+    Flusso: prepara → valida → crea su GLS → invia tracking a Shopify.
+    A fine giornata: <strong>Chiudi giornata GLS</strong>.
+  </p>
+  {% if flash_ok %}<p class="ok">{{ flash_ok }}</p>{% endif %}
+  {% if flash_err %}<p class="err">{{ flash_err }}</p>{% endif %}
+
+  {% if gls_open_parcels %}
+  <div class="gls-action-box" style="margin-top:0.75rem;">
+    <h2 style="margin:0 0 0.5rem; font-size:1.05rem;">Su GLS (webservice) — in attesa di chiusura</h2>
+    <p class="muted" style="margin:0 0 0.75rem;">
+      Su Web Labeling: menu <strong>Gestione spedizioni Integrated</strong> (non «Nuova spedizione»).
+      Stato <strong>in attesa di chiusura</strong> — chiudi con il pulsante sotto o da portale.
+    </p>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Data</th><th>N. spedizione</th><th>Rif. cliente</th><th>DDT/BDA</th>
+            <th>Destinatario</th><th>Stato GLS</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for g in gls_open_parcels %}
+          <tr>
+            <td>{{ g.Data or "—" }}</td>
+            <td><code>{{ g.NumSpedizione }}</code></td>
+            <td>{{ g.RiferimentiCliente or "—" }}</td>
+            <td><code>{{ g.Ddt or "—" }}</code></td>
+            <td>{{ g.DenominazioneDestinatario or "" }}{% if g.CittaDestinatario %}, {{ g.CittaDestinatario }}{% endif %}</td>
+            <td>{{ g.StatoSpedizione or "—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% elif gls_mu162_ready %}
+  <p class="muted">Nessuna spedizione GLS in attesa di chiusura (stato 0) al momento.</p>
+  {% endif %}
+
+  <div class="bank-toolbar shipping-page-toolbar">
+    {% if gls_mu162_ready %}
+    <form method="post" action="/shipping/print-batch" class="js-wait-form" data-wait-message="Creazione etichette GLS…" style="margin:0;">
+      <button type="submit" class="bank-btn-soft">Crea etichette (validate)</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/shipping/close-workday" class="js-wait-form" data-wait-message="CloseWorkDay GLS…" style="margin:0;">
+      <button type="submit" class="bank-link-soft">Chiudi giornata GLS</button>
+    </form>
+  </div>
+
+  <div class="shipping-workspace" id="shipping-workspace">
+    <div class="shipping-tab-headers" role="tablist">
+      <button type="button" class="shipping-tab-header shipping-tab-header--pending is-active" role="tab" aria-selected="true" aria-controls="panel-da-spedire" id="tab-da-spedire" data-tab="da-spedire">
+        <span class="shipping-tab-title">Da spedire</span>
+        <span class="shipping-zone-count">{{ to_ship_pending|length + to_ship_labels|length }}</span>
+      </button>
+      <button type="button" class="shipping-tab-header shipping-tab-header--created" role="tab" aria-selected="false" aria-controls="panel-etichette-create" id="tab-etichette-create" data-tab="etichette-create">
+        <span class="shipping-tab-title">Etichette create</span>
+        <span class="shipping-zone-count">{{ created_rows|length }}</span>
+      </button>
+      <button type="button" class="shipping-tab-header shipping-tab-header--push" role="tab" aria-selected="false" aria-controls="panel-da-inviare" id="tab-da-inviare" data-tab="da-inviare">
+        <span class="shipping-tab-title">Da inviare</span>
+        <span class="shipping-zone-count">{{ to_push_rows|length }}</span>
+      </button>
+    </div>
+
+    <div class="shipping-tab-panels">
+      <section id="panel-da-spedire" class="shipping-tab-panel shipping-zone shipping-zone--pending is-open" role="tabpanel" aria-labelledby="tab-da-spedire" data-tab="da-spedire">
+      <p class="muted shipping-zone-desc">
+        Ordini senza etichetta o in preparazione (<strong>bozza</strong> / <strong>validata</strong>).
+        Apri l’ordine, controlla i dati, poi <strong>Salva e valida</strong> e crea su GLS.
+      </p>
+      <p class="bank-toolbar shipping-zone-toolbar">
+        {% if pending_mode == 'unfulfilled' %}
+        <a href="/shipping?pending=all#da-spedire" class="bank-link-soft">Mostra anche ordini già evasi</a>
+        {% else %}
+        <a href="/shipping#da-spedire" class="bank-link-soft">Solo non evasi</a>
+        {% endif %}
+        <a href="/browse/shopify_orders" class="bank-link-soft">Tutti gli ordini Shopify</a>
+      </p>
+      <div class="shipping-zone-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Ordine</th><th>Fase</th><th>Stato</th><th>Destinatario</th><th>Città</th><th>Tipo</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in to_ship_pending %}
+            <tr>
+              <td><a href="/shipping/order/{{ p.shopify_order_id }}">{{ p.order_name or p.shopify_order_id }}</a></td>
+              <td><span class="shipping-badge shipping-badge--new">Nuovo</span></td>
+              <td class="muted">—</td>
+              <td>{{ p.recipient_name or "" }}</td>
+              <td>{{ p.city or "" }}</td>
+              <td>{{ gls_zone_label(gls_shipping_zone(p.country)) if p.country else "—" }}</td>
+              <td><a href="/shipping/order/{{ p.shopify_order_id }}" class="bank-link-soft">Prepara</a></td>
+            </tr>
+            {% endfor %}
+            {% for r in to_ship_labels %}
+            <tr>
+              <td><a href="/shipping/order/{{ r.shopify_order_id }}">{{ r.order_name or r.shopify_order_id }}</a></td>
+              <td><span class="shipping-badge shipping-badge--draft">In corso</span></td>
+              <td>{{ r.status }}</td>
+              <td>{{ r.recipient_name or "" }}</td>
+              <td>{{ r.city or "" }}</td>
+              <td>{{ gls_zone_label(gls_shipping_zone(r.country)) }}</td>
+              <td style="white-space:nowrap;">
+                <a href="/shipping/order/{{ r.shopify_order_id }}" class="bank-link-soft">Apri</a>
+                {% if r.status == 'validata' and gls_mu162_ready %}
+                · <a href="/shipping/create-label/{{ r.id }}" class="bank-link-soft gls-action-btn" style="display:inline-block;">Crea GLS</a>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+            {% if not to_ship_pending and not to_ship_labels %}
+            <tr><td colspan="7" class="muted">Nessun ordine da spedire.</td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+      </section>
+
+      <section id="panel-etichette-create" class="shipping-tab-panel shipping-zone shipping-zone--created" role="tabpanel" aria-labelledby="tab-etichette-create" data-tab="etichette-create" hidden>
+      <p class="muted shipping-zone-desc">
+        Etichette GLS generate (<strong>stampata</strong>): tracking, PDF e annullo.
+      </p>
+      <div class="shipping-zone-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Ordine</th><th>Destinatario</th><th>Tracking</th><th>Shopify</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in created_rows %}
+            <tr>
+              <td><a href="/shipping/order/{{ r.shopify_order_id }}">{{ r.order_name or r.shopify_order_id }}</a></td>
+              <td>{{ r.recipient_name or "" }}</td>
+              <td>
+                {% if r.tracking_number %}
+                <code>{{ r.tracking_number }}</code>
+                {% else %}—{% endif %}
+              </td>
+              <td>{% if r.pushed_to_shopify %}<span class="ok">sì</span>{% else %}<span class="err">no</span>{% endif %}</td>
+              <td style="white-space:nowrap;">
+                {% if r.tracking_number %}
+                <a href="/shipping/label-pdf/{{ r.id }}" class="bank-link-soft" target="_blank">PDF</a>
+                ·
+                {% endif %}
+                <a href="/shipping/order/{{ r.shopify_order_id }}" class="bank-link-soft">Apri</a>
+                ·
+                <form method="post" action="/shipping/delete/{{ r.id }}" class="icon-delete-form js-wait-form" data-wait-message="Eliminazione…" onsubmit="return confirm('Eliminare la spedizione {{ r.order_name or r.shopify_order_id }}?\n\nTenta anche annullo su GLS (se ancora aperta). L\'ordine resta su Shopify: potrai ricreare l\'etichetta.');">
+                  <button type="submit" class="icon-action-btn icon-action-btn--danger" title="Elimina spedizione">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3 6h18"/>
+                      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                      <line x1="10" y1="11" x2="10" y2="17"/>
+                      <line x1="14" y1="11" x2="14" y2="17"/>
+                    </svg>
+                  </button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+            {% if not created_rows %}
+            <tr><td colspan="5" class="muted">Nessuna etichetta creata.</td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+      </section>
+
+      <section id="panel-da-inviare" class="shipping-tab-panel shipping-zone shipping-zone--push" role="tabpanel" aria-labelledby="tab-da-inviare" data-tab="da-inviare" hidden>
+      <p class="muted shipping-zone-desc">
+        Etichette create il cui tracking non è ancora su Shopify.
+      </p>
+      <div class="shipping-zone-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Ordine</th><th>Tracking</th><th>Destinatario</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in to_push_rows %}
+            <tr>
+              <td><a href="/shipping/order/{{ r.shopify_order_id }}">{{ r.order_name or r.shopify_order_id }}</a></td>
+              <td><code>{{ r.tracking_number or "—" }}</code></td>
+              <td>{{ r.recipient_name or "" }}</td>
+              <td style="white-space:nowrap;">
+                <form method="post" action="/shipping/push-shopify/{{ r.id }}" class="js-wait-form" data-wait-message="Invio a Shopify…" style="display:inline; margin:0;">
+                  <button type="submit" class="bank-btn-soft">Invia a Shopify</button>
+                </form>
+                {% if r.tracking_number %}
+                · <a href="/shipping/label-pdf/{{ r.id }}" class="bank-link-soft" target="_blank">PDF</a>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+            {% if not to_push_rows %}
+            <tr><td colspan="4" class="muted">Tutto inviato — nessuna etichetta in attesa.</td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+      </section>
+    </div>
+  </div>
+</div>
+<style>
+  .gls-action-box {
+    padding: 1rem 1.15rem;
+    background: #ecfdf5;
+    border: 2px solid #10b981;
+    border-radius: 10px;
+  }
+  .gls-action-btn {
+    font-weight: 600;
+    background: #059669 !important;
+    border-color: #047857 !important;
+    color: #fff !important;
+  }
+  .gls-action-btn:hover { background: #047857 !important; }
+  .shipping-page-toolbar {
+    margin: 1rem 0;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+  }
+  .shipping-workspace {
+    margin-top: 0.5rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .shipping-tab-headers {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    background: #111;
+  }
+  .shipping-tab-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    width: 100%;
+    margin: 0;
+    padding: 0.85rem 1rem;
+    border: none;
+    border-right: 1px solid #333;
+    background: #111;
+    color: #fff;
+    font: inherit;
+    font-size: 1rem;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.15s;
+  }
+  .shipping-tab-headers .shipping-tab-header:last-child {
+    border-right: none;
+  }
+  .shipping-tab-header:hover {
+    background: #222;
+  }
+  .shipping-tab-header.is-active {
+    background: #1a1a1a;
+    box-shadow: inset 0 -3px 0 #fff;
+  }
+  .shipping-tab-title {
+    color: #fff;
+  }
+  .shipping-tab-panels {
+    background: #fff;
+  }
+  .shipping-tab-panel {
+    display: none;
+    padding: 0.85rem 1rem 1rem;
+    border-top: 1px solid #e2e8f0;
+  }
+  .shipping-tab-panel.is-open {
+    display: block;
+  }
+  .shipping-zone--pending {
+    background: #f8fafc;
+  }
+  .shipping-zone--created {
+    background: #f0fdf4;
+  }
+  .shipping-zone--push {
+    background: #fffbeb;
+  }
+  .shipping-zone-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.75rem;
+    height: 1.75rem;
+    padding: 0 0.45rem;
+    border-radius: 999px;
+    background: #e2e8f0;
+    color: #334155;
+    font-size: 0.8rem;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .shipping-tab-header--pending .shipping-zone-count { background: #dbeafe; color: #1d4ed8; }
+  .shipping-tab-header--created .shipping-zone-count { background: #bbf7d0; color: #047857; }
+  .shipping-tab-header--push .shipping-zone-count { background: #fde68a; color: #b45309; }
+  .shipping-zone-desc {
+    margin: 0 0 0.65rem;
+    font-size: 0.85rem;
+    line-height: 1.4;
+  }
+  .shipping-zone-toolbar {
+    margin: 0 0 0.65rem !important;
+    padding: 0 !important;
+  }
+  .shipping-zone-table-wrap {
+    overflow-x: auto;
+  }
+  .shipping-zone table {
+    width: 100%;
+    font-size: 0.875rem;
+  }
+  .shipping-badge {
+    display: inline-block;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .shipping-badge--new {
+    background: #e0e7ff;
+    color: #3730a3;
+  }
+  .shipping-badge--draft {
+    background: #fef3c7;
+    color: #92400e;
+  }
+  @media (max-width: 700px) {
+    .shipping-tab-headers { grid-template-columns: 1fr; }
+    .shipping-tab-header { border-right: none; border-bottom: 1px solid #333; }
+    .shipping-tab-headers .shipping-tab-header:last-child { border-bottom: none; }
+  }
+</style>
+<script>
+(function () {
+  var tabs = ["da-spedire", "etichette-create", "da-inviare"];
+  var headers = document.querySelectorAll(".shipping-tab-header");
+  var panels = document.querySelectorAll(".shipping-tab-panel");
+
+  function openTab(id) {
+    if (tabs.indexOf(id) === -1) id = "da-spedire";
+    headers.forEach(function (btn) {
+      var active = btn.dataset.tab === id;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    panels.forEach(function (panel) {
+      var active = panel.dataset.tab === id;
+      panel.classList.toggle("is-open", active);
+      panel.hidden = !active;
+    });
+    if (location.hash !== "#" + id) {
+      history.replaceState(null, "", "#" + id);
+    }
+  }
+
+  headers.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      openTab(btn.dataset.tab);
+    });
+  });
+
+  var hash = (location.hash || "").replace(/^#/, "");
+  openTab(hash || "da-spedire");
+  window.addEventListener("hashchange", function () {
+    openTab((location.hash || "").replace(/^#/, "") || "da-spedire");
+  });
+})();
+</script>
+{% endblock %}

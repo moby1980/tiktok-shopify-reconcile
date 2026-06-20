@@ -1,20 +1,25 @@
 {% extends "base.html" %}
-{% block title %}Carica export · TikTok–Shopify{% endblock %}
+{% block title %}Carica export · {{ APP_NAME }}{% endblock %}
 {% block content %}
 <div class="card">
   <h1>Carica export</h1>
-  <p class="muted">Serve <strong>almeno uno</strong> tra Shopify (CSV ordini) e TikTok (.xlsx reddito o CSV «Tutti ordini»). L’altro è opzionale. I record già nel database vengono <strong>saltati</strong> (stesso <code>row_hash</code>).</p>
-  <form action="/upload" method="post" enctype="multipart/form-data" class="upload-form">
+  <p class="muted">Serve <strong>almeno uno</strong> tra Shopify (CSV ordini), TikTok (.xlsx reddito o CSV «Tutti ordini»), Klarna (CSV settlement) o <strong>carta di credito</strong> (Excel ListaMovimentiCarta). Gli altri sono opzionali. I record già nel database vengono <strong>aggiornati</strong> o saltati secondo la fonte.</p>
+  <p class="muted">Per un file <strong>income TikTok</strong> standard (.xlsx) puoi lasciare i valori suggeriti qui sotto: <code>Order details</code>, <code>Payments</code>, <code>Payment completion date</code>, <code>Payment amount</code>. Compila <code>Order ID</code> solo se il foglio <code>Payments</code> contiene davvero quella colonna.</p>
+  <form action="/upload" method="post" enctype="multipart/form-data" class="upload-form js-wait-form" data-wait-message="Import file in corso…">
     <label>Shopify CSV (opz.) <input type="file" name="shopify" accept=".csv,text/csv" /></label>
-    <label>TikTok .xlsx o CSV ordini (opz.) <input type="file" name="tiktok" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" /></label>
-    <label>Foglio ordini TikTok (opz.) <input type="text" name="order_sheet" class="bank-input-light" placeholder="es. Order details" autocomplete="off" /></label>
-    <label>Foglio pagamenti TikTok (opz.) <input type="text" name="payments_sheet" class="bank-input-light" placeholder="es. Payments" autocomplete="off" /></label>
-    <label>Colonna data pagamento (solo .xlsx, opz.) <input type="text" name="payments_date_column" class="bank-input-light" style="min-width:22rem;" placeholder='es. Payment completion date' autocomplete="off" /></label>
-    <label>Colonna importo pagamento (solo .xlsx, opz.) <input type="text" name="payments_amount_column" class="bank-input-light" style="min-width:22rem;" placeholder="se l’euristica sbaglia" autocomplete="off" /></label>
-    <label>Colonna Order ID pagamenti (solo .xlsx, opz.) <input type="text" name="payments_order_id_column" class="bank-input-light" style="min-width:22rem;" placeholder='es. Order ID — se tiktok_order_id resta vuoto' autocomplete="off" /></label>
+    <label>TikTok income .xlsx o CSV ordini (opz.) <input type="file" name="tiktok" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" /></label>
+    <label>Klarna settlement CSV (opz.) <input type="file" name="klarna" accept=".csv,text/csv" /></label>
+    <label>Carta di credito Excel (opz.) <input type="file" name="credit_card" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label>
+    <p class="muted" style="margin:0;">Export Klarna Merchant Portal: file <code>settlements.*.csv</code> (delimitatore <code>;</code>). Dopo l’import usa <a href="/browse/klarna_settlements">Klarna</a> → <strong>Riconcilia Klarna</strong>.</p>
+    <p class="muted" style="margin:0;">Export carta: file <code>ListaMovimentiCarta*.xlsx</code>. Dopo l’import consulta <a href="/browse/credit_card_transactions">Carta di credito</a>.</p>
+    <label>Foglio ordini TikTok (.xlsx) <input type="text" name="order_sheet" value="Order details" class="bank-input-light" placeholder="es. Order details" autocomplete="off" /></label>
+    <label>Foglio pagamenti TikTok (.xlsx) <input type="text" name="payments_sheet" value="Payments" class="bank-input-light" placeholder="es. Payments" autocomplete="off" /></label>
+    <label>Colonna data pagamento (.xlsx) <input type="text" name="payments_date_column" value="Payment completion date" class="bank-input-light" style="min-width:22rem;" placeholder='es. Payment completion date' autocomplete="off" /></label>
+    <label>Colonna importo pagamento (.xlsx) <input type="text" name="payments_amount_column" value="Payment amount" class="bank-input-light" style="min-width:22rem;" placeholder="se l’euristica sbaglia" autocomplete="off" /></label>
+    <label>Colonna Order ID pagamenti (.xlsx, opz.) <input type="text" name="payments_order_id_column" class="bank-input-light" style="min-width:22rem;" placeholder='es. Order ID — solo se presente nel foglio Payments' autocomplete="off" /></label>
     <label class="upload-checkbox">
       <input type="checkbox" name="replace_tiktok_payments" value="1" />
-      Svuota e reimporta <strong>tiktok_payments</strong> dal file TikTok (solo con .xlsx; rigenera Payment ID / date avvio nel DB)
+      Svuota e reimporta <strong>tiktok_payments</strong> dal file TikTok (.xlsx; rigenera Payment ID / date avvio nel DB)
     </label>
     <label>Anno ordini Shopify <input type="number" name="order_year" value="0" min="0" step="1" /> <span class="muted">(<strong>0</strong> = tutti gli anni; es. <strong>2025</strong> solo quell’anno)</span></label>
     <button type="submit">Importa</button>

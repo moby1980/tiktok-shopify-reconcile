@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}Etichetta {{ data.order_name or shopify_order_id }} · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <p class="muted"><a href="/shipping">← Spedizioni</a> · <a href="/shopify/order/{{ shopify_order_id }}">Ordine Shopify</a></p>
+  <h1>Etichetta di spedizione — {{ data.order_name or shopify_order_id }}</h1>
+  <p class="muted">
+    Stato: <strong>{{ status }}</strong>
+    {% if tracking_number %}· Tracking: <code>{{ tracking_number }}</code>{% endif %}
+    · Tipo: <strong>{{ gls_zone_label(gls_shipping_zone(data.country)) }}</strong>
+    {% if gls_shipping_zone(data.country) == GLS_ZONE_EXTRA_CEE %}
+    <span class="muted">— richiede telefono destinatario e dati doganali (vedi .env)</span>
+    {% endif %}
+  </p>
+  {% if flash_err %}<p class="err">{{ flash_err }}</p>{% endif %}
+  {% if flash_ok %}<p class="ok">{{ flash_ok }}</p>{% endif %}
+
+  {% if can_create_gls_label and shipping_id %}
+  <div class="gls-action-box">
+    <p><strong>Passo successivo:</strong> genera l’etichetta su GLS (MU162).</p>
+    <p style="margin:0.75rem 0;">
+      <a href="/shipping/create-label/{{ shipping_id }}" class="bank-link-soft gls-action-btn">Crea etichetta GLS (MU162)</a>
+    </p>
+    <p class="muted" style="margin:0;">Oppure dalla lista Spedizioni: <strong>Crea etichette (validate)</strong> per tutte le validate.</p>
+  </div>
+  {% elif status == 'validata' and shipping_id and not gls_mu162_ready %}
+  <p class="err">MU162 non configurato: imposta <code>GLS_SEDE</code>, <code>GLS_PASSWORD</code>, <code>GLS_CODICE_CLIENTE</code> e <code>GLS_CODICE_CONTRATTO</code> in <code>.env</code> e riavvia il server.</p>
+  {% elif status == 'bozza' and shipping_id %}
+  <p class="muted" style="padding:0.75rem; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0;">
+    Stato <strong>bozza</strong>: il messaggio «Etichetta validata» si riferisce solo a un salvataggio precedente.
+    Clicca <strong>Salva e valida</strong> in fondo al form per abilitare la creazione etichetta GLS.
+  </p>
+  {% elif status == 'stampata' and shipping_id %}
+  <div class="gls-action-box" style="margin-bottom:1rem;">
+    {% if tracking_number %}
+    <a href="/shipping/label-pdf/{{ shipping_id }}" class="bank-link-soft gls-action-btn" target="_blank">Scarica PDF etichetta</a>
+    {% endif %}
+    <p style="margin:0.5rem 0 0;">
+      Tracking GLS: <code>{{ tracking_number }}</code>
+      · Shopify:
+      {% if data.pushed_to_shopify %}
+      <strong class="ok">inviato</strong>
+      {% else %}
+      <strong class="err">non inviato</strong>
+      <form method="post" action="/shipping/push-shopify/{{ shipping_id }}" style="display:inline; margin:0 0 0 0.5rem;">
+        <button type="submit" class="bank-btn-soft">Invia tracking a Shopify</button>
+      </form>
+      {% endif %}
+    </p>
+    <p style="margin:0.75rem 0 0;">
+      <form method="post" action="/shipping/delete/{{ shipping_id }}" class="icon-delete-form js-wait-form" data-wait-message="Eliminazione…" onsubmit="return confirm('Eliminare questa spedizione?\n\nTenta annullo su GLS se ancora aperta. Potrai ricreare l\'etichetta dall\'ordine.');">
+        <button type="submit" class="icon-action-btn icon-action-btn--danger icon-action-btn--text" title="Elimina spedizione">
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 6h18"/>
+            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+            <line x1="10" y1="11" x2="10" y2="17"/>
+            <line x1="14" y1="11" x2="14" y2="17"/>
+          </svg>
+          Elimina spedizione
+        </button>
+      </form>
+    </p>
+  </div>
+  {% endif %}
+
+  <form method="post" action="/shipping/save" class="upload-form js-unsaved-guard">
+    <input type="hidden" name="shopify_order_id" value="{{ shopify_order_id }}" />
+    <input type="hidden" name="order_name" value="{{ data.order_name or '' }}" />
+
+    <h2>Destinatario</h2>
+    <label>Destinatario (shipping name)
+      <input type="text" name="recipient_name" value="{{ data.recipient_name or '' }}" class="bank-input-light" />
+    </label>
+    <label>Email
+      <input type="text" name="recipient_email" value="{{ data.recipient_email or '' }}" class="bank-input-light" />
+    </label>
+    <label>Indirizzo
+      <input type="text" name="address" value="{{ data.address or '' }}" class="bank-input-light" />
+    </label>
+    <label>Città
+      <input type="text" name="city" value="{{ data.city or '' }}" class="bank-input-light" />
+    </label>
+    <label>CAP
+      <input type="text" name="zip" value="{{ data.zip or '' }}" class="bank-input-light" />
+    </label>
+    <label>Provincia
+      <input type="text" name="province" value="{{ data.province or '' }}" class="bank-input-light" />
+    </label>
+    <label>Paese
+      <input type="text" name="country" value="{{ data.country or '' }}" class="bank-input-light" />
+    </label>
+    <label>Note
+      <input type="text" name="note" value="{{ data.note or '' }}" class="bank-input-light" />
+    </label>
+
+    <h2>Collo</h2>
+    <label>Colli
+      <input type="number" name="colli" value="{{ data.colli if data.colli is not none else 1 }}" min="1" class="bank-input-light" style="width:6rem;" />
+    </label>
+    <label>BDA/DDT (n. ordine Shopify)
+      <input type="text" name="bda_ddt" value="{{ data.bda_ddt or data.order_name or '' }}" class="bank-input-light" />
+    </label>
+    <label>Peso Reale (Kg)
+      <input type="text" name="peso_reale_kg" value="{{ data.peso_reale_kg if data.peso_reale_kg is not none else 1 }}" class="bank-input-light" style="width:8rem;" inputmode="decimal" />
+    </label>
+    <label>Peso Volume
+      <input type="text" name="peso_volume" value="{{ data.peso_volume if data.peso_volume is not none else 1 }}" class="bank-input-light" style="width:8rem;" inputmode="decimal" />
+    </label>
+
+    <div class="bank-toolbar" style="margin-top:1rem;">
+      <button type="submit" name="action" value="save" class="bank-btn-soft">Salva (bozza)</button>
+      {% if status != 'stampata' %}
+      <button type="submit" name="action" value="validate" class="bank-btn-soft">Salva e valida</button>
+      {% endif %}
+      <a href="/shipping" class="bank-link-soft">← Lista</a>
+    </div>
+    <p class="muted">Modificando i dati l'etichetta torna in <strong>bozza</strong>: rivalidala prima della stampa.</p>
+  </form>
+</div>
+<style>
+  .gls-action-box {
+    margin: 1rem 0 1.25rem;
+    padding: 1rem 1.15rem;
+    background: #ecfdf5;
+    border: 2px solid #10b981;
+    border-radius: 10px;
+  }
+  .gls-action-btn {
+    font-size: 1rem !important;
+    font-weight: 600;
+    background: #059669 !important;
+    border-color: #047857 !important;
+    color: #fff !important;
+  }
+  .gls-action-btn:hover {
+    background: #047857 !important;
+  }
+</style>
+{% endblock %}

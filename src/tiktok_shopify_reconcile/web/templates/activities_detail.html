@@ -1,0 +1,463 @@
+{% extends "base.html" %}
+{% block title %}{{ activity.title }} · Attività · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card activity-detail-card activity-detail-card--{{ activity.status }}">
+  <p><a href="/attivita" class="bank-link-soft">← Board attività</a></p>
+  {% if flash_ok %}<p class="ok">{{ flash_ok }}</p>{% endif %}
+  {% if flash_err %}<p class="err">{{ flash_err }}</p>{% endif %}
+
+  <div class="activity-detail-head">
+    <h1 style="margin:0 0 0.5rem;">{{ activity.title }}</h1>
+    <p class="muted" style="margin:0;">
+      <span class="activity-badge activity-badge--{{ activity.status }}">{{ activity_status_label(activity.status) }}</span>
+      <span class="activity-badge activity-badge--{{ activity.priority }}">{{ activity_priority_label(activity.priority) }}</span>
+      {% if overdue %}<span class="activity-badge activity-badge--overdue">In ritardo</span>{% endif %}
+    </p>
+  </div>
+
+  <form method="post" action="/attivita/{{ activity.id }}/update" class="bank-toolbar activity-edit-form js-unsaved-guard">
+    <label for="act_edit_title">Titolo</label>
+    <input id="act_edit_title" type="text" name="title" value="{{ activity.title }}" required maxlength="300" class="bank-input-light" style="min-width:16rem;" />
+    <label for="act_edit_priority">Priorità</label>
+    <select id="act_edit_priority" name="priority" class="bank-input-light">
+      <option value="alta" {% if activity.priority == 'alta' %}selected{% endif %}>Alta</option>
+      <option value="media" {% if activity.priority == 'media' %}selected{% endif %}>Media</option>
+      <option value="bassa" {% if activity.priority == 'bassa' %}selected{% endif %}>Bassa</option>
+    </select>
+    <label for="act_edit_due">Scadenza</label>
+    <input id="act_edit_due" type="date" name="due_date" value="{{ activity.due_date or '' }}" class="bank-input-light" />
+    <button type="submit" class="bank-btn-soft">Salva</button>
+  </form>
+
+  <div class="activity-status-actions">
+    {% if activity.status == 'nuovo' %}
+    <form method="post" action="/attivita/{{ activity.id }}/status"><input type="hidden" name="status" value="in_corso" /><button type="submit" class="bank-btn-soft">Inizia lavoro</button></form>
+    {% elif activity.status == 'in_corso' %}
+    <form method="post" action="/attivita/{{ activity.id }}/status"><input type="hidden" name="status" value="terminato" /><button type="submit" class="bank-btn-soft">Segna terminata</button></form>
+    <form method="post" action="/attivita/{{ activity.id }}/status"><input type="hidden" name="status" value="nuovo" /><button type="submit" class="bank-link-soft">Torna a nuovo</button></form>
+    {% else %}
+    <form method="post" action="/attivita/{{ activity.id }}/status"><input type="hidden" name="status" value="in_corso" /><button type="submit" class="bank-link-soft">Riapri (in corso)</button></form>
+    {% endif %}
+  </div>
+
+  <dl class="activity-meta muted">
+    <div><dt>Creato</dt><dd>{{ (activity.created_at or "")[:16] }}</dd></div>
+    {% if activity.started_at %}<div><dt>Iniziato</dt><dd>{{ activity.started_at[:16] }}</dd></div>{% endif %}
+    {% if activity.completed_at %}<div><dt>Terminato</dt><dd>{{ activity.completed_at[:16] }}</dd></div>{% endif %}
+    {% if activity.source_ref %}<div><dt>Riferimento</dt><dd><code>{{ activity.source_ref }}</code></dd></div>{% endif %}
+  </dl>
+</div>
+
+{% if pending_reminders %}
+<div class="card activity-reminders-card">
+  <h2 style="margin-top:0;font-size:1.05rem;">
+    <span class="activity-badge activity-badge--note">Reminder in sospeso</span>
+  </h2>
+  <ul class="activity-reminder-list">
+    {% for r in pending_reminders %}
+    <li>
+      <strong>{{ r.remind_at[:16] }}</strong>
+      {% if r.message %} — {{ r.message }}{% endif %}
+      <form method="post" action="/attivita/reminder/{{ r.id }}/done" style="display:inline;margin:0;">
+        <button type="submit" class="bank-link-soft activity-inline-btn">Fatto</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2 style="margin-top:0;font-size:1.05rem;">Attività e stato</h2>
+
+  <div class="activity-workspace">
+    <div class="activity-workspace-notes">
+      <form method="post" action="/attivita/{{ activity.id }}/note" class="activity-note-form">
+        <label for="act_note_body" class="activity-note-label">
+          <span class="muted">Nuova nota</span>
+          <textarea id="act_note_body" name="body" rows="4" required placeholder="Aggiornamento, decisione, link…" class="bank-input-light activity-note-input"></textarea>
+        </label>
+        <div class="bank-toolbar activity-note-toolbar">
+          <label for="act_note_remind">Reminder</label>
+          <input id="act_note_remind" type="datetime-local" name="remind_at" class="bank-input-light" />
+          <button type="submit" class="bank-btn-soft">Aggiungi nota</button>
+        </div>
+      </form>
+
+      <section class="activity-timeline-col activity-timeline-col--content">
+        <h3 class="activity-timeline-col-title">Note</h3>
+        <ol class="activity-timeline">
+          {% for e in content_events %}
+          <li class="activity-event activity-event--{{ e.event_type }}" id="note-item-{{ e.id }}">
+            <div class="activity-event-head">
+              <div class="activity-event-head-main">
+                <span class="activity-badge activity-badge--{{ e.event_type }}">{{ activity_event_type_label(e.event_type) }}</span>
+                {% if e.event_type == 'note' %}
+                <span class="activity-event-actions">
+                  <button type="button" class="icon-action-btn activity-note-edit-btn" data-event-id="{{ e.id }}" title="Modifica">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 20h9"/>
+                      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                    </svg>
+                  </button>
+                  <form method="post" action="/attivita/{{ activity.id }}/note/{{ e.id }}/delete" class="icon-delete-form" onsubmit="return confirm('Eliminare questa nota?');">
+                    <button type="submit" class="icon-action-btn icon-action-btn--danger" title="Elimina nota">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 6h18"/>
+                        <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                        <line x1="10" y1="11" x2="10" y2="17"/>
+                        <line x1="14" y1="11" x2="14" y2="17"/>
+                      </svg>
+                    </button>
+                  </form>
+                </span>
+                {% endif %}
+              </div>
+              <time class="muted">{{ (e.created_at or "")[:16] }}</time>
+            </div>
+            {% if e.event_type == 'note' %}
+            <div class="activity-event-view" id="note-view-{{ e.id }}">
+              {% if e.body and e.body != '—' %}
+              <div class="activity-event-body">{{ e.body }}</div>
+              {% endif %}
+            </div>
+            <form method="post" action="/attivita/{{ activity.id }}/note/{{ e.id }}/edit" class="activity-note-edit-form" id="note-edit-{{ e.id }}" hidden>
+              <textarea name="body" rows="4" class="bank-input-light activity-note-edit-text">{% if e.body and e.body != '—' %}{{ e.body }}{% endif %}</textarea>
+              <div class="bank-toolbar" style="margin-top:0.35rem;">
+                <button type="submit" class="bank-btn-soft">Salva nota</button>
+                <button type="button" class="bank-link-soft activity-note-cancel-btn" data-event-id="{{ e.id }}">Annulla</button>
+              </div>
+            </form>
+            {% else %}
+            {% if e.body and e.body != '—' %}
+            <div class="activity-event-body">{{ e.body }}</div>
+            {% endif %}
+            {% endif %}
+          </li>
+          {% else %}
+          <li class="muted activity-timeline-empty">Nessuna nota.</li>
+          {% endfor %}
+        </ol>
+      </section>
+    </div>
+
+    <div class="activity-workspace-side">
+      <aside class="activity-attachments-panel">
+        <h3 class="activity-attachments-panel-title">Allegati</h3>
+        <form method="post" action="/attivita/{{ activity.id }}/attachments/upload" enctype="multipart/form-data" class="activity-attachments-upload">
+          <label for="act_attach_files" class="muted">Carica file</label>
+          <input id="act_attach_files" type="file" name="attachments" multiple />
+          <span id="act_attach_files_hint" class="muted activity-attachments-hint"></span>
+          <button type="submit" class="bank-btn-soft">Aggiungi</button>
+        </form>
+        <p class="muted activity-attachments-hint-text">Max 5 file, 10 MB.</p>
+
+        {% if attachments %}
+        <ul class="activity-attachments-files">
+          {% for f in attachments %}
+          <li class="activity-attachments-file">
+            <div class="activity-attachments-file-name">
+              <a href="/attivita/attachment/{{ f.id }}" target="_blank" rel="noopener" class="activity-attachments-file-link">{{ f.original_name }}</a>
+              <div class="activity-attachments-file-actions">
+                <a href="/attivita/attachment/{{ f.id }}?download=1" class="icon-action-btn" title="Scarica">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/>
+                    <line x1="12" y1="15" x2="12" y2="3"/>
+                  </svg>
+                </a>
+                <form method="post" action="/attivita/{{ activity.id }}/attachment/{{ f.id }}/delete" class="icon-delete-form" onsubmit="return confirm('Eliminare «{{ f.original_name }}»?');">
+                  <button type="submit" class="icon-action-btn icon-action-btn--danger" title="Elimina allegato">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3 6h18"/>
+                      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                      <line x1="10" y1="11" x2="10" y2="17"/>
+                      <line x1="14" y1="11" x2="14" y2="17"/>
+                    </svg>
+                  </button>
+                </form>
+              </div>
+            </div>
+            <div class="activity-attachments-file-meta muted">
+              {{ (f.size_bytes / 1024)|round(1) }} KB
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted" style="margin:0;font-size:0.85rem;">Nessun allegato.</p>
+        {% endif %}
+      </aside>
+
+      <section class="activity-timeline-col activity-timeline-col--workflow activity-timeline-col--stato">
+        <h3 class="activity-timeline-col-title">Stato</h3>
+        <ol class="activity-timeline">
+          {% for e in workflow_events %}
+          <li class="activity-event activity-event--{{ e.event_type }}">
+            <div class="activity-event-head">
+              <span class="activity-badge activity-badge--{{ e.event_type }}">{{ activity_event_type_label(e.event_type) }}</span>
+              <time class="muted">{{ (e.created_at or "")[:16] }}</time>
+            </div>
+            <div class="activity-event-body">{{ e.body }}</div>
+          </li>
+          {% else %}
+          <li class="muted activity-timeline-empty">Nessun cambio stato.</li>
+          {% endfor %}
+        </ol>
+      </section>
+    </div>
+  </div>
+</div>
+
+<style>
+  .activity-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 65fr) minmax(0, 35fr);
+    gap: 1rem 1.25rem;
+    align-items: stretch;
+  }
+  .activity-workspace-notes {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .activity-workspace-side {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    min-width: 0;
+  }
+  .activity-attachments-panel {
+    flex: 1 1 auto;
+    min-height: 16rem;
+    background: #f5f7ff;
+    border: 1px solid #c7d2fe;
+    border-radius: 8px;
+    padding: 0.65rem 0.75rem;
+    display: flex;
+    flex-direction: column;
+  }
+  .activity-attachments-panel-title {
+    margin: 0 0 0.6rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #3730a3;
+    background: #e0e7ff;
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+  }
+  .activity-attachments-upload {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-bottom: 0.35rem;
+  }
+  .activity-attachments-upload label { font-size: 0.8rem; }
+  .activity-attachments-hint { font-size: 0.75rem; min-height: 1rem; }
+  .activity-attachments-hint-text { margin: 0 0 0.65rem; font-size: 0.75rem; }
+  .activity-attachments-files {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 0.85rem;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    min-height: 4rem;
+  }
+  .activity-attachments-file {
+    padding: 0.45rem 0;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .activity-attachments-file:last-child { border-bottom: none; }
+  .activity-attachments-file-name {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.4rem;
+    justify-content: space-between;
+  }
+  .activity-attachments-file-link {
+    flex: 1;
+    min-width: 0;
+    color: #0369a1;
+    text-decoration: none;
+    word-break: break-all;
+  }
+  .activity-attachments-file-link:hover { text-decoration: underline; }
+  .activity-attachments-file-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-shrink: 0;
+  }
+  .activity-attachments-file-meta {
+    margin-top: 0.2rem;
+    font-size: 0.75rem;
+  }
+  .activity-badge { margin-right: 0.35rem; }
+  .activity-edit-form { margin: 1rem 0; }
+  .activity-note-form { margin: 0 0 1rem; }
+  .activity-note-label {
+    display: block;
+    margin: 0 0 0.65rem;
+    font-size: 0.8rem;
+  }
+  .activity-note-input,
+  .activity-note-edit-text {
+    display: block;
+    width: 100%;
+    max-width: none;
+    min-height: 5.5rem;
+    margin-top: 0.25rem;
+    box-sizing: border-box;
+    resize: vertical;
+  }
+  .activity-note-toolbar { margin: 0; }
+  .activity-status-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  .activity-status-actions form { margin: 0; }
+  .activity-meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    gap: 0.5rem 1rem;
+    margin-top: 1rem;
+    font-size: 0.85rem;
+  }
+  .activity-meta dt { font-weight: 600; margin: 0; }
+  .activity-meta dd { margin: 0; }
+  .activity-reminders-card {
+    background: #f5f7ff;
+    border: 1px solid #c7d2fe;
+  }
+  .activity-reminder-list { margin: 0; padding-left: 1.25rem; }
+  .activity-timeline-col {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 0.75rem 0.85rem 0.5rem;
+    min-height: 6rem;
+  }
+  .activity-timeline-col--content {
+    margin-top: 0;
+    flex: 0 0 auto;
+  }
+  .activity-timeline-col--stato {
+    font-size: 0.85rem;
+  }
+  .activity-timeline-col--stato .activity-event-body {
+    font-size: 0.82rem;
+    word-break: break-word;
+  }
+  .activity-timeline-col-title {
+    margin: 0 0 0.65rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  .activity-timeline { list-style: none; margin: 0; padding: 0; }
+  .activity-timeline-empty { padding: 0.5rem 0; }
+  .activity-event {
+    border-left: 3px solid #cbd5e1;
+    padding: 0.5rem 0 0.75rem 0.85rem;
+    margin-bottom: 0.35rem;
+    border-radius: 0 6px 6px 0;
+  }
+  .activity-event-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    align-items: center;
+    font-size: 0.8rem;
+    margin-bottom: 0.25rem;
+  }
+  .activity-event-head-main {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .activity-event-body { white-space: pre-wrap; font-size: 0.9rem; }
+  .activity-attachments {
+    margin: 0.35rem 0 0;
+    padding-left: 1.1rem;
+    font-size: 0.85rem;
+  }
+  .activity-attachments li { margin-bottom: 0.15rem; }
+  .activity-event-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin: 0;
+  }
+  .activity-note-edit-form textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 0.25rem;
+  }
+  @media (max-width: 900px) {
+    .activity-workspace {
+      grid-template-columns: 1fr;
+    }
+    .activity-workspace-side {
+      order: -1;
+    }
+    .activity-attachments-panel {
+      min-height: 10rem;
+    }
+  }
+  .activity-inline-btn {
+    border: none;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: #0369a1;
+    cursor: pointer;
+    text-decoration: underline;
+  }
+</style>
+<script>
+(function () {
+  function showNoteView(id) {
+    var view = document.getElementById("note-view-" + id);
+    var edit = document.getElementById("note-edit-" + id);
+    if (view) view.hidden = false;
+    if (edit) edit.hidden = true;
+  }
+  function showNoteEdit(id) {
+    var view = document.getElementById("note-view-" + id);
+    var edit = document.getElementById("note-edit-" + id);
+    if (view) view.hidden = true;
+    if (edit) edit.hidden = false;
+    var ta = edit && edit.querySelector("textarea");
+    if (ta) ta.focus();
+  }
+  document.querySelectorAll(".activity-note-edit-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      showNoteEdit(btn.dataset.eventId);
+    });
+  });
+  document.querySelectorAll(".activity-note-cancel-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      showNoteView(btn.dataset.eventId);
+    });
+  });
+  var fileInput = document.getElementById("act_attach_files");
+  var fileHint = document.getElementById("act_attach_files_hint");
+  if (fileInput && fileHint) {
+    fileInput.addEventListener("change", function () {
+      if (!fileInput.files || !fileInput.files.length) {
+        fileHint.textContent = "";
+        return;
+      }
+      var names = [];
+      for (var i = 0; i < fileInput.files.length; i++) {
+        names.push(fileInput.files[i].name);
+      }
+      fileHint.textContent = names.join(", ");
+    });
+  }
+})();
+</script>
+{% endblock %}

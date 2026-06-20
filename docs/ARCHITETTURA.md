@@ -301,7 +301,26 @@ sequenceDiagram
 
 ---
 
-## 8. Interfaccia web vs CLI
+## 8. Etichette UI web (column labeling)
+
+Le tabelle `/browse/*` mostrano intestazioni in **italiano compatto**, non i nomi grezzi delle colonne SQLite.
+
+| Meccanismo | Dove |
+|------------|------|
+| Dizionari per tabella | `src/tiktok_shopify_reconcile/web/web_labels.py` |
+| Helper `browse_column_labels(table, columns)` | Mappa `nome_colonna` → etichetta per template |
+| Header già costruiti in Python | Ordini Shopify/TikTok, pagamenti TikTok, riconciliazione ordini (prima colonna = link ordine) |
+| Template `column_labels` | `browse.html`, `shopify_payments_browse.html`, `shopify_payout_transactions_browse.html` |
+
+**Label ordine** (nome visibile, es. `#2190`): campo `order_label` / `order_name` su `shopify_orders`; in banca/PayPal anche `shopify_order_labels` (testo aggregato dopo il match).
+
+**Navigazione header**: abbreviazioni fisse (SH, Ord. TT, Pag. SH, …) in `base.html`; titolo prodotto **Shopify Hub** via `APP_NAME`.
+
+Per aggiungere etichette a una nuova colonna: estendi il dizionario in `web_labels.py` per quella tabella (o `COMMON_COL_LABELS` se condivisa).
+
+---
+
+## 9. Interfaccia web vs CLI
 
 Stesse operazioni, canali diversi:
 
@@ -315,7 +334,7 @@ Stesse operazioni, canali diversi:
 
 ---
 
-## 9. Concetti Python usati nel progetto
+## 10. Concetti Python usati nel progetto
 
 ### `@dataclass`
 
@@ -336,7 +355,7 @@ Lettura CSV/XLSX, normalizzazione colonne, `to_sql` verso SQLite.
 
 ---
 
-## 10. Variabili d’ambiente
+## 11. Variabili d’ambiente
 
 | Variabile | Default | Effetto |
 |-----------|---------|---------|
@@ -346,7 +365,7 @@ Lettura CSV/XLSX, normalizzazione colonne, `to_sql` verso SQLite.
 
 ---
 
-## 11. Diagramma entità (relazioni logiche)
+## 12. Diagramma entità (relazioni logiche)
 
 ```mermaid
 erDiagram
@@ -362,7 +381,7 @@ erDiagram
 
 ---
 
-## 12. Estensioni e limiti noti
+## 13. Estensioni e limiti noti
 
 - **Anagrafica ricevute**: oggi principalmente nome cliente da CSV Shopify; P.IVA/indirizzo da arricchire con export più completi.
 - **Parser banca**: euristico sul testo PDF; formati PDF diversi o descrizioni atipiche possono richiedere aggiustamenti regex.
@@ -371,7 +390,7 @@ erDiagram
 
 ---
 
-## 13. Dove approfondire nel codice
+## 14. Dove approfondire nel codice
 
 | Argomento | File | Simbolo da cercare |
 |-----------|------|-------------------|
@@ -383,6 +402,7 @@ erDiagram
 | Match incassi | `bank_match.py` | `run_bank_payment_match` |
 | CLI comandi | `cli.py` | `main` |
 | Route web | `web/app.py` | `@app.get`, `@app.post` |
+| Etichette colonne web | `web/web_labels.py` | `browse_column_labels` |
 
 ---
 

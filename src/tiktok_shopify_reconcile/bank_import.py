@@ -7,7 +7,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tiktok_shopify_reconcile.bank_sella import BankMovement, parse_sella_statement_pdf
+from tiktok_shopify_reconcile.bank_sella import (
+    BankMovement,
+    _classify_debit_credit,
+    parse_sella_statement_pdf,
+)
 from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema, rebuild_reconciliation_detail_view
 
 
@@ -28,6 +32,7 @@ class BankImportResult:
     inserted: int
     skipped: int
     movements_seen: int
+    reclassified: int = 0
 
 
 def import_bank_pdf(
@@ -80,6 +85,7 @@ def import_bank_pdf(
             )
             existing.add(rh)
             ins += 1
+        n_reclass = reclassify_bank_transactions(conn)
         curv = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='view' AND name='reconciliation_orders'"
         )
@@ -88,4 +94,47 @@ def import_bank_pdf(
         conn.commit()
     finally:
         conn.close()
-    return BankImportResult(inserted=ins, skipped=skip, movements_seen=len(movements))
+    return BankImportResult(
+        inserted=ins,
+        skipped=skip,
+        movements_seen=len(movements),
+        reclassified=n_reclass,
+    )
+
+
+def reclassify_bank_transactions(conn: sqlite3.Connection) -> int:
+    """Ricalcola debit/credit dalle descrizioni (dopo fix euristica parser)."""
+    ensure_extended_schema(conn)
+    updated = 0
+    for row in conn.execute(
+        "SELECT id, description, debit, credit FROM bank_transactions"
+    ):
+        rid, desc, deb, cred = row
+        amt = deb if deb is not None else cred
+        if amt is None:
+            continue
+        new_deb, new_cred = _classify_debit_credit(str(desc or ""), float(amt))
+        if (new_deb, new_cred) != (deb, cred):
+            conn.execute(
+                "UPDATE bank_transactions SET debit = ?, credit = ? WHERE id = ?",
+                (new_deb, new_cred, int(rid)),
+            )
+            updated += 1
+    return updated
+
+
+def reclassify_bank_db(db_path: Path) -> int:
+    """Ricalcola addebiti/accrediti su tutte le righe banca (senza re-import PDF)."""
+    conn = sqlite3.connect(db_path)
+    try:
+        ensure_extended_schema(conn)
+        n = reclassify_bank_transactions(conn)
+        curv = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='view' AND name='reconciliation_orders'"
+        )
+        if curv.fetchone() and n:
+            rebuild_reconciliation_detail_view(conn)
+        conn.commit()
+        return n
+    finally:
+        conn.close()

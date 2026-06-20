@@ -22,6 +22,111 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_bank_booking ON bank_transactions(booking_date);
         CREATE INDEX IF NOT EXISTS idx_bank_credit ON bank_transactions(credit);
 
+        CREATE TABLE IF NOT EXISTS paypal_transactions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          paypal_transaction_id TEXT NOT NULL UNIQUE,
+          row_hash TEXT NOT NULL,
+          booking_date TEXT NOT NULL,
+          value_date TEXT,
+          description TEXT,
+          debit REAL,
+          credit REAL,
+          currency TEXT,
+          transaction_event_code TEXT,
+          transaction_status TEXT,
+          fee_amount REAL,
+          invoice_id TEXT,
+          custom_field TEXT,
+          payer_name TEXT,
+          is_payout_transfer INTEGER NOT NULL DEFAULT 0,
+          source_sync TEXT,
+          imported_at TEXT NOT NULL,
+          reconcile_ref TEXT,
+          shopify_order_ids TEXT,
+          shopify_order_labels TEXT,
+          reg_iva TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_paypal_booking ON paypal_transactions(booking_date);
+        CREATE INDEX IF NOT EXISTS idx_paypal_credit ON paypal_transactions(credit);
+
+        CREATE TABLE IF NOT EXISTS credit_card_transactions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          row_hash TEXT NOT NULL UNIQUE,
+          card_reference TEXT NOT NULL UNIQUE,
+          operation_date TEXT NOT NULL,
+          booking_date TEXT,
+          amount_eur REAL NOT NULL,
+          description TEXT,
+          currency_original TEXT,
+          amount_original REAL,
+          commission REAL,
+          exchange_rate_eur REAL,
+          exchange_rate_usd REAL,
+          exchange_markup REAL,
+          debit REAL,
+          credit REAL,
+          source_file TEXT,
+          imported_at TEXT NOT NULL,
+          reconcile_ref TEXT,
+          reg_iva TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_cc_booking ON credit_card_transactions(booking_date);
+        CREATE INDEX IF NOT EXISTS idx_cc_operation ON credit_card_transactions(operation_date);
+
+        CREATE TABLE IF NOT EXISTS klarna_settlements (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          payment_reference TEXT NOT NULL UNIQUE,
+          payout_date TEXT NOT NULL,
+          merchant_id TEXT,
+          settlement_currency TEXT DEFAULT 'EUR',
+          merchant_settlement_type TEXT,
+          total_sale_amount REAL,
+          total_fee_amount REAL,
+          total_return_amount REAL,
+          total_reversal_amount REAL,
+          total_commission_amount REAL,
+          total_holdback_amount REAL,
+          total_repay_amount REAL,
+          total_release_amount REAL,
+          total_fee_correction_amount REAL,
+          total_settlement_amount REAL NOT NULL,
+          total_tax_amount REAL,
+          bank_transaction_id INTEGER REFERENCES bank_transactions(id),
+          reconcile_ref TEXT,
+          shopify_order_labels TEXT,
+          source_file TEXT,
+          row_hash TEXT NOT NULL,
+          imported_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_klarna_settlement_payout ON klarna_settlements(payout_date);
+        CREATE INDEX IF NOT EXISTS idx_klarna_settlement_bank ON klarna_settlements(bank_transaction_id);
+
+        CREATE TABLE IF NOT EXISTS klarna_orders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          settlement_id INTEGER NOT NULL REFERENCES klarna_settlements(id),
+          klarna_order_id TEXT NOT NULL,
+          short_order_id TEXT,
+          capture_id TEXT,
+          shopify_order_name TEXT,
+          shopify_cart_token TEXT,
+          shopify_order_id INTEGER REFERENCES shopify_orders(shopify_order_id),
+          sale_amount REAL,
+          fee_amount REAL,
+          net_amount REAL,
+          capture_date TEXT,
+          sale_date TEXT,
+          purchase_country TEXT,
+          row_hash TEXT NOT NULL,
+          imported_at TEXT NOT NULL,
+          UNIQUE(settlement_id, klarna_order_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_klarna_orders_shopify ON klarna_orders(shopify_order_id);
+        CREATE INDEX IF NOT EXISTS idx_klarna_orders_name ON klarna_orders(shopify_order_name);
+
         CREATE TABLE IF NOT EXISTS regiva_sequence (
           year INTEGER PRIMARY KEY,
           last_number INTEGER NOT NULL DEFAULT 0
@@ -60,6 +165,111 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
           notes TEXT,
           updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS shipping (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          shopify_order_id INTEGER NOT NULL UNIQUE,
+          order_name TEXT,
+          recipient_name TEXT,
+          recipient_email TEXT,
+          address TEXT,
+          city TEXT,
+          zip TEXT,
+          province TEXT,
+          country TEXT,
+          note TEXT,
+          colli INTEGER NOT NULL DEFAULT 1,
+          bda_ddt TEXT,
+          peso_reale_kg REAL NOT NULL DEFAULT 1,
+          peso_volume REAL NOT NULL DEFAULT 1,
+          is_international INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'bozza',
+          tracking_number TEXT,
+          pushed_to_shopify INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_shipping_status ON shipping(status);
+        CREATE INDEX IF NOT EXISTS idx_shipping_order ON shipping(shopify_order_id);
+
+        CREATE TABLE IF NOT EXISTS pn_notes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          note_date TEXT NOT NULL,
+          amount REAL,
+          statement_source TEXT,
+          reg_pn TEXT,
+          notes TEXT,
+          resolved INTEGER NOT NULL DEFAULT 0,
+          attachment_original_name TEXT,
+          attachment_stored_name TEXT,
+          attachment_mime_type TEXT,
+          attachment_size_bytes INTEGER,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_pn_notes_date ON pn_notes(note_date);
+        CREATE INDEX IF NOT EXISTS idx_pn_notes_resolved ON pn_notes(resolved);
+
+        CREATE TABLE IF NOT EXISTS activities (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          title TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'nuovo',
+          priority TEXT NOT NULL DEFAULT 'media',
+          due_date TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          started_at TEXT,
+          completed_at TEXT,
+          work_minutes INTEGER,
+          source_type TEXT,
+          source_ref TEXT,
+          email_message_id TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_activities_status ON activities(status);
+        CREATE INDEX IF NOT EXISTS idx_activities_due ON activities(due_date);
+
+        CREATE TABLE IF NOT EXISTS activity_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          activity_id INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+          event_type TEXT NOT NULL,
+          body TEXT NOT NULL,
+          meta_json TEXT,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_activity_events_activity ON activity_events(activity_id);
+
+        CREATE TABLE IF NOT EXISTS activity_reminders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          activity_id INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+          event_id INTEGER REFERENCES activity_events(id) ON DELETE SET NULL,
+          remind_at TEXT NOT NULL,
+          message TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          source TEXT NOT NULL DEFAULT 'manual',
+          created_at TEXT NOT NULL,
+          completed_at TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_activity_reminders_due ON activity_reminders(remind_at);
+        CREATE INDEX IF NOT EXISTS idx_activity_reminders_status ON activity_reminders(status);
+
+        CREATE TABLE IF NOT EXISTS activity_attachments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          activity_id INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+          event_id INTEGER NOT NULL REFERENCES activity_events(id) ON DELETE CASCADE,
+          stored_name TEXT NOT NULL,
+          original_name TEXT NOT NULL,
+          mime_type TEXT,
+          size_bytes INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_activity_attachments_event ON activity_attachments(event_id);
+        CREATE INDEX IF NOT EXISTS idx_activity_attachments_activity ON activity_attachments(activity_id);
         """
     )
     cols = {row[1] for row in conn.execute("PRAGMA table_info(bank_transactions)").fetchall()}
@@ -73,6 +283,68 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE bank_transactions ADD COLUMN shopify_order_labels TEXT")
     if "shopify_payout_ids" not in cols:
         conn.execute("ALTER TABLE bank_transactions ADD COLUMN shopify_payout_ids TEXT")
+    if "reg_iva" not in cols:
+        conn.execute("ALTER TABLE bank_transactions ADD COLUMN reg_iva TEXT")
+
+    cc_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(credit_card_transactions)").fetchall()
+    }
+    if cc_cols:
+        if "reconcile_ref" not in cc_cols:
+            conn.execute("ALTER TABLE credit_card_transactions ADD COLUMN reconcile_ref TEXT")
+        if "reg_iva" not in cc_cols:
+            conn.execute("ALTER TABLE credit_card_transactions ADD COLUMN reg_iva TEXT")
+
+    pt_cols = {row[1] for row in conn.execute("PRAGMA table_info(paypal_transactions)").fetchall()}
+    if pt_cols:
+        if "reconcile_ref" not in pt_cols:
+            conn.execute("ALTER TABLE paypal_transactions ADD COLUMN reconcile_ref TEXT")
+        if "shopify_order_ids" not in pt_cols:
+            conn.execute("ALTER TABLE paypal_transactions ADD COLUMN shopify_order_ids TEXT")
+        if "shopify_order_labels" not in pt_cols:
+            conn.execute("ALTER TABLE paypal_transactions ADD COLUMN shopify_order_labels TEXT")
+        if "reg_iva" not in pt_cols:
+            conn.execute("ALTER TABLE paypal_transactions ADD COLUMN reg_iva TEXT")
+            for row in conn.execute(
+                "SELECT id, reconcile_ref FROM paypal_transactions "
+                "WHERE reconcile_ref IS NOT NULL AND TRIM(reconcile_ref) != ''"
+            ):
+                ref = str(row[1] or "").strip()
+                parts = [p.strip() for p in ref.split("|") if p.strip()]
+                auto_sh = bool(parts) and all(
+                    p.startswith("SH:") and p[3:].isdigit() for p in parts
+                )
+                if not auto_sh:
+                    conn.execute(
+                        "UPDATE paypal_transactions SET reg_iva = ?, reconcile_ref = NULL WHERE id = ?",
+                        (ref, row[0]),
+                    )
+
+    rm_cols = {row[1] for row in conn.execute("PRAGMA table_info(reconciliation_matches)").fetchall()}
+    if rm_cols and "paypal_transaction_id" not in rm_cols:
+        conn.execute(
+            "ALTER TABLE reconciliation_matches ADD COLUMN paypal_transaction_id INTEGER "
+            "REFERENCES paypal_transactions(id)"
+        )
+    if rm_cols and "klarna_settlement_id" not in rm_cols:
+        conn.execute(
+            "ALTER TABLE reconciliation_matches ADD COLUMN klarna_settlement_id INTEGER "
+            "REFERENCES klarna_settlements(id)"
+        )
+
+    ko_cols = {row[1] for row in conn.execute("PRAGMA table_info(klarna_orders)").fetchall()}
+    if ko_cols:
+        if "shopify_candidate_id" not in ko_cols:
+            conn.execute(
+                "ALTER TABLE klarna_orders ADD COLUMN shopify_candidate_id INTEGER "
+                "REFERENCES shopify_orders(shopify_order_id)"
+            )
+        if "shopify_match_status" not in ko_cols:
+            conn.execute("ALTER TABLE klarna_orders ADD COLUMN shopify_match_status TEXT")
+
+    sh_cols = {row[1] for row in conn.execute("PRAGMA table_info(shipping)").fetchall()}
+    if sh_cols and "gls_contatore_progressivo" not in sh_cols:
+        conn.execute("ALTER TABLE shipping ADD COLUMN gls_contatore_progressivo TEXT")
 
 
 def rebuild_reconciliation_detail_view(conn: sqlite3.Connection) -> None:

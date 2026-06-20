@@ -74,6 +74,7 @@ query OrdersBonifica($first: Int!, $after: String, $query: String) {
         provinceCode
         zip
         countryCodeV2
+        phone
       }
       customer {
         legacyResourceId
@@ -196,6 +197,7 @@ def api_order_to_db_patch(order: dict[str, Any], *, export_source: str | None = 
         "shipping_zip": _addr_field(shipping, "zip"),
         "shipping_province": _addr_field(shipping, "provinceCode"),
         "shipping_country": _addr_field(shipping, "countryCodeV2"),
+        "shipping_phone": _addr_field(shipping, "phone"),
         "customer_note": None,
     }
     return patch

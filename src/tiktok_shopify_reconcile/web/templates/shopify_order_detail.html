@@ -5,6 +5,15 @@
   <p class="muted"><a href="/browse/shopify_orders">← Shopify ordini</a></p>
   <h1>Ordine {{ display_name }}</h1>
   <p class="muted">ID Shopify: <code>{{ shopify_order_id }}</code></p>
+  <p><a href="/shipping/order/{{ shopify_order_id }}" class="bank-link-soft">Crea / modifica etichetta di spedizione</a></p>
+  {% if shipping_row %}
+  <p class="muted">
+    Spedizione GLS:
+    stato <strong>{{ shipping_row.status }}</strong>
+    {% if shipping_row.tracking_number %}· tracking <code>{{ shipping_row.tracking_number }}</code>{% endif %}
+    {% if shipping_row.pushed_to_shopify %}· <strong>inviato a Shopify</strong>{% elif shipping_row.status == 'stampata' %}· <strong>non ancora su Shopify</strong>{% endif %}
+  </p>
+  {% endif %}
   <h2>Dati ordine</h2>
   <div style="overflow-x:auto;">
   <table>

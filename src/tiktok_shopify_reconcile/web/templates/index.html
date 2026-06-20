@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Dashboard · TikTok–Shopify{% endblock %}
+{% block title %}Dashboard · {{ APP_NAME }}{% endblock %}
 {% block content %}
 <div class="card">
-  <h1>Dashboard</h1>
+  <h1>{{ APP_NAME }}</h1>
   <p class="muted">Database: <code>{{ db_path }}</code></p>
   {% if flash_ok %}
   <p class="ok">Import completato. Shopify ordini: +{{ flash_si }} (saltati {{ flash_ss }}).
@@ -15,6 +15,48 @@
   {% endif %}
   {% if flash_err %}
   <p class="err">Errore import: {{ flash_err }}</p>
+  {% endif %}
+  {% if flash_bm %}
+  <p class="ok">{{ flash_bm }}</p>
+  {% endif %}
+  {% if flash_bme %}
+  <p class="err">Errore riconciliazione TikTok/Banca: {{ flash_bme }}</p>
+  {% endif %}
+  {% if flash_ssync %}
+  <p class="ok">{{ flash_ssync }}</p>
+  {% endif %}
+  {% if flash_ssync_err %}
+  <p class="err">Errore sync Shopify: {{ flash_ssync_err }}</p>
+  {% endif %}
+  {% if flash_spsync %}
+  <p class="ok">{{ flash_spsync }}</p>
+  {% endif %}
+  {% if flash_spsync_err %}
+  <p class="err">Errore sync payout Shopify: {{ flash_spsync_err }}</p>
+  {% endif %}
+  {% if flash_ppsync %}
+  <p class="ok">{{ flash_ppsync }}</p>
+  {% endif %}
+  {% if flash_ppsync_err %}
+  <p class="err">Errore sync PayPal: {{ flash_ppsync_err }}</p>
+  {% endif %}
+  {% if flash_pm %}
+  <p class="ok">{{ flash_pm }}</p>
+  {% endif %}
+  {% if flash_pme %}
+  <p class="err">Errore riconciliazione PayPal: {{ flash_pme }}</p>
+  {% endif %}
+  {% if flash_kim %}
+  <p class="ok">{{ flash_kim }}</p>
+  {% endif %}
+  {% if flash_km %}
+  <p class="ok">{{ flash_km }}</p>
+  {% endif %}
+  {% if flash_kme %}
+  <p class="err">Errore Klarna: {{ flash_kme }}</p>
+  {% endif %}
+  {% if flash_ccm %}
+  <p class="ok">{{ flash_ccm }}</p>
   {% endif %}
   <div class="bank-toolbar" style="margin-bottom:1rem;">
     <span class="muted" style="align-self:center;">Anno di lavoro (filtri liste; non il caricamento file):</span>
@@ -39,11 +81,41 @@
       <button type="submit" class="bank-link-soft">Rimuovi anno</button>
     </form>
     {% endif %}
+    {% if db_exists %}
+    <form method="post" action="/bank/run-match" class="js-wait-form" data-wait-message="Riconciliazione banca in corso…" style="margin:0;">
+      <input type="hidden" name="next_url" value="/" />
+      <button type="submit" class="bank-btn-soft">Riconcilia banca</button>
+    </form>
+    <form method="post" action="/shopify/sync-orders" class="js-wait-form" data-wait-message="Scaricamento ordini Shopify…" style="margin:0;">
+      <input type="hidden" name="next_url" value="/" />
+      <button type="submit" class="bank-btn-soft">Scarica ordini Shopify (API)</button>
+    </form>
+    <form method="post" action="/shopify/sync-payments" class="js-wait-form" data-wait-message="Scaricamento payout Shopify…" style="margin:0;">
+      <input type="hidden" name="next_url" value="/" />
+      <button type="submit" class="bank-btn-soft">Scarica payout Shopify (API)</button>
+    </form>
+    <form method="post" action="/paypal/sync-statement" class="js-wait-form" data-wait-message="Scaricamento estratto PayPal…" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+      <input type="hidden" name="next_url" value="/" />
+      <button type="submit" class="bank-btn-soft">Sync PayPal (anno lavoro)</button>
+      <button type="submit" name="full_history" value="1" class="bank-btn-soft">Sync PayPal (3 anni)</button>
+    </form>
+    <form method="post" action="/paypal/run-match" class="js-wait-form" data-wait-message="Riconciliazione PayPal…" style="margin:0;">
+      <input type="hidden" name="next_url" value="/" />
+      <button type="submit" class="bank-btn-soft">Riconcilia PayPal</button>
+    </form>
+    <a href="/browse/paypal_transactions" class="bank-btn-soft" style="text-decoration:none; display:inline-block;">Estratto PayPal</a>
+    <a href="/browse/credit_card_transactions" class="bank-btn-soft" style="text-decoration:none; display:inline-block;">Carta di credito</a>
+    <a href="/receipts" class="bank-btn-soft" style="text-decoration:none; display:inline-block;">Ricevute REGIVA</a>
+    <span class="muted" style="align-self:center; font-size:0.9rem;">Da {{ work_year_str or "2026" }}-01-01 · duplicati saltati</span>
+    {% endif %}
   </div>
   {% if not db_exists %}
   <p>Nessun database ancora. Vai a <a href="/upload">Carica file</a> oppure importa da CLI.</p>
   {% else %}
   <h2>Righe in tabella</h2>
+  {% if counts_year_note %}
+  <p class="muted">{{ counts_year_note }}</p>
+  {% endif %}
   <ul>
     {% for k, v in counts.items() %}
     <li><strong>{{ k }}</strong>: {{ v }}</li>

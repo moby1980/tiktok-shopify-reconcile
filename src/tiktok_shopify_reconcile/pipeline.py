@@ -348,6 +348,94 @@ def reconciliation_summary(db_path: Path) -> pd.DataFrame:
     return df
 
 
+def _count_where(conn: sqlite3.Connection, table: str, where: str, params: tuple) -> int:
+    cur = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name=?",
+        (table,),
+    )
+    if cur.fetchone() is None:
+        return 0
+    return int(
+        conn.execute(
+            f"SELECT COUNT(*) FROM {quote_ident(table)} WHERE {where}",
+            params,
+        ).fetchone()[0]
+    )
+
+
+def table_counts_for_year(db_path: Path, year: int) -> dict[str, int]:
+    """Conteggi righe con data nell'anno di lavoro (per dashboard)."""
+    from_d, to_d = f"{year:04d}-01-01", f"{year:04d}-12-31"
+    conn = sqlite3.connect(db_path)
+    out: dict[str, int] = {}
+    try:
+        date_expr = (
+            "COALESCE(NULLIF(TRIM(order_date), ''), NULLIF(TRIM(paid_at), ''), "
+            "NULLIF(TRIM(order_created_at), ''))"
+        )
+        out["shopify_orders"] = _count_where(
+            conn,
+            "shopify_orders",
+            f"substr({date_expr}, 1, 10) >= ? AND substr({date_expr}, 1, 10) <= ?",
+            (from_d, to_d),
+        )
+        out["tiktok_order_details"] = _count_where(
+            conn,
+            "tiktok_order_details",
+            "substr(COALESCE(payment_complete_date, ''), 1, 10) >= ? "
+            "AND substr(COALESCE(payment_complete_date, ''), 1, 10) <= ?",
+            (from_d, to_d),
+        )
+        out["tiktok_payments"] = _count_where(
+            conn,
+            "tiktok_payments",
+            "substr(COALESCE(recon_payment_date, ''), 1, 10) >= ? "
+            "AND substr(COALESCE(recon_payment_date, ''), 1, 10) <= ?",
+            (from_d, to_d),
+        )
+        out["shopify_payments"] = _count_where(
+            conn,
+            "shopify_payments",
+            "substr(COALESCE(recon_payout_date, ''), 1, 10) >= ? "
+            "AND substr(COALESCE(recon_payout_date, ''), 1, 10) <= ?",
+            (from_d, to_d),
+        )
+        out["bank_transactions"] = _count_where(
+            conn,
+            "bank_transactions",
+            "substr(booking_date, 1, 10) >= ? AND substr(booking_date, 1, 10) <= ?",
+            (from_d, to_d),
+        )
+        out["paypal_transactions"] = _count_where(
+            conn,
+            "paypal_transactions",
+            "substr(booking_date, 1, 10) >= ? AND substr(booking_date, 1, 10) <= ?",
+            (from_d, to_d),
+        )
+        out["credit_card_transactions"] = _count_where(
+            conn,
+            "credit_card_transactions",
+            "substr(COALESCE(booking_date, operation_date), 1, 10) >= ? "
+            "AND substr(COALESCE(booking_date, operation_date), 1, 10) <= ?",
+            (from_d, to_d),
+        )
+        out["klarna_settlements"] = _count_where(
+            conn,
+            "klarna_settlements",
+            "substr(payout_date, 1, 10) >= ? AND substr(payout_date, 1, 10) <= ?",
+            (from_d, to_d),
+        )
+        out["receipts"] = _count_where(
+            conn,
+            "receipts",
+            "regiva_year = ?",
+            (year,),
+        )
+    finally:
+        conn.close()
+    return out
+
+
 def table_counts(db_path: Path) -> dict[str, int]:
     conn = sqlite3.connect(db_path)
     out: dict[str, int] = {}
@@ -358,7 +446,12 @@ def table_counts(db_path: Path) -> dict[str, int]:
             "tiktok_order_details",
             "tiktok_payments",
             "shopify_payments",
+            "shopify_payout_transactions",
             "bank_transactions",
+            "paypal_transactions",
+            "credit_card_transactions",
+            "klarna_settlements",
+            "klarna_orders",
             "receipts",
             "reconciliation_matches",
         ):
@@ -398,6 +491,7 @@ def fetch_table_page(
         "reconciliation_orders",
         "reconciliation_detail",
         "bank_transactions",
+        "paypal_transactions",
         "receipts",
         "reconciliation_matches",
     }

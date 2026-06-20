@@ -276,6 +276,7 @@ def _order_enrichment_from_hdr(hdr: pd.Series) -> dict[str, str | None]:
         "shipping_zip": _cell_str(hdr, "Shipping Zip"),
         "shipping_province": _cell_str_first(hdr, "Shipping Province", "Shipping Province Name"),
         "shipping_country": _cell_str(hdr, "Shipping Country"),
+        "shipping_phone": _cell_str_first(hdr, "Shipping Phone"),
         "customer_note": _cell_str(hdr, "Note"),
     }
 

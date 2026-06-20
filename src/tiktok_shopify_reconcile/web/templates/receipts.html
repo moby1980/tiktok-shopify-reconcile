@@ -1,0 +1,238 @@
+{% extends "base.html" %}
+{% block title %}Ricevute REGIVA{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Ricevute REGIVA</h1>
+  <p class="muted">
+    Una ricevuta PDF per ordine Shopify, layout come il modello allegato (NIXXIS, tabella righe con IVA 22%,
+    sconto/spedizione, totali). Ordini dal <strong>{{ receipt_format_from_year }}</strong> in su: formato dettagliato;
+    precedenti: PDF semplificato. File in <code>data/ricevute/&lt;anno&gt;/REGIVA-&lt;n&gt;-&lt;ordine&gt;.pdf</code>.
+    Il progressivo <strong>n</strong> segue la <strong>data ordine</strong> nell'anno (il primo ordine di gennaio = 1).
+  </p>
+  {% if flash_ok %}
+  <p class="ok">{{ flash_ok }}</p>
+  {% endif %}
+  {% if flash_err %}
+  <p class="err">{{ flash_err }}</p>
+  {% endif %}
+  {% if stats.regiva_year is not none %}
+  <p class="muted">
+    Anno {{ stats.regiva_year }}:
+    {% if stats.orders_in_year is not none %}<strong>{{ stats.orders_in_year }}</strong> ordini con data nell'anno{% endif %}
+    {% if stats.receipts_in_year is not none %} · <strong>{{ stats.receipts_in_year }}</strong> ricevute generate{% endif %}
+    {% if stats.regiva_last_number is not none %} · ultimo progressivo <strong>{{ stats.regiva_last_number }}</strong>{% endif %}.
+  </p>
+  {% endif %}
+
+  <div class="bank-toolbar">
+    <form
+      method="get"
+      action="/receipts"
+      style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;"
+    >
+      <input type="hidden" name="page" value="1" />
+      <label for="order_q">Cerca ordine</label>
+      <input
+        id="order_q"
+        type="text"
+        name="order_q"
+        value="{{ order_q }}"
+        placeholder="#2190, cliente…"
+        class="bank-input-light"
+        style="min-width:180px;"
+        autocomplete="off"
+      />
+      <label for="from_date">Da</label>
+      <input id="from_date" type="date" name="from_date" value="{{ from_date }}" class="bank-input-light" />
+      <label for="to_date">A</label>
+      <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
+      <label>
+        <input type="checkbox" name="only_missing" value="1" {% if only_missing %}checked{% endif %} />
+        Solo senza ricevuta
+      </label>
+      <label for="page_size">Righe</label>
+      <input
+        id="page_size"
+        type="number"
+        name="page_size"
+        value="{{ page_size }}"
+        min="10"
+        max="200"
+        step="10"
+        class="bank-input-light"
+        style="width:4.25rem;"
+      />
+      <button type="submit" class="bank-btn-soft">Filtra</button>
+    </form>
+    <a href="/receipts?page_size={{ page_size }}&amp;nocookie=1" class="bank-link-soft">Azzera filtri</a>
+    <a href="/browse/shopify_orders" class="bank-link-soft">Ordini SH</a>
+    <a href="/browse/receipts" class="bank-link-soft">Tabella DB</a>
+  </div>
+  {% if work_year %}
+  <p class="muted">Anno di lavoro (home): <strong>{{ work_year }}</strong>.</p>
+  {% endif %}
+  <p class="muted">
+    Pagina {{ page }} — {{ stats.shown }} ordini
+    ({{ stats.missing_on_page }} senza ricevuta, {{ stats.with_receipt_on_page }} con PDF).
+  </p>
+
+  <form
+    id="receipts-batch-form"
+    method="post"
+    action="/receipts/generate"
+    class="js-wait-form"
+    data-wait-message="Generazione ricevute PDF…"
+  >
+    <input type="hidden" name="page" value="{{ page }}" />
+    <input type="hidden" name="page_size" value="{{ page_size }}" />
+    {% if from_date %}<input type="hidden" name="from_date" value="{{ from_date }}" />{% endif %}
+    {% if to_date %}<input type="hidden" name="to_date" value="{{ to_date }}" />{% endif %}
+    {% if order_q %}<input type="hidden" name="order_q" value="{{ order_q }}" />{% endif %}
+    {% if only_missing %}<input type="hidden" name="only_missing" value="1" />{% endif %}
+    {% if from_date and from_date|length >= 4 %}
+    <input type="hidden" name="regiva_year" value="{{ from_date[:4] }}" />
+    {% endif %}
+
+    <div class="bank-toolbar" style="margin-bottom:0.75rem;">
+      <button type="submit" class="bank-btn-soft">Genera selezionate</button>
+      {% if from_date and from_date|length >= 4 %}
+      <button
+        type="submit"
+        class="bank-btn-soft"
+        formaction="/receipts/generate-year"
+        form="receipts-batch-form"
+        title="Dal primo ordine dell'anno in ordine di data"
+      >Genera tutte mancanti ({{ from_date[:4] }})</button>
+      {% endif %}
+      <label style="display:flex; align-items:center; gap:0.35rem;">
+        <input type="checkbox" name="force_regenerate" value="1" form="receipts-batch-form" />
+        Rigenera PDF (anche se già esistente)
+      </label>
+      <button type="button" class="bank-link-soft" id="receipts-select-missing">Seleziona senza ricevuta</button>
+      <button type="button" class="bank-link-soft" id="receipts-clear-sel">Deseleziona</button>
+    </div>
+  </form>
+
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th style="width:2.5rem;"><input type="checkbox" id="receipts-check-all" title="Seleziona pagina" form="receipts-batch-form" /></th>
+          <th>Ordine</th>
+          <th>Data</th>
+          <th>Cliente</th>
+          <th>Totale</th>
+          <th>REGIVA</th>
+          <th>PDF</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td>
+            <input
+              type="checkbox"
+              class="receipt-order-cb"
+              name="order_ids"
+              value="{{ row.shopify_order_id }}"
+              form="receipts-batch-form"
+              data-missing="{{ '1' if not row.receipt_id else '0' }}"
+            />
+          </td>
+          <td>
+            <a href="/shopify/order/{{ row.shopify_order_id }}">{{ row.order_label }}</a>
+            {% if not row.uses_detailed_format %}
+            <span class="muted" title="PDF semplificato (ordine prima del {{ receipt_format_from_year }})"> · sempl.</span>
+            {% endif %}
+          </td>
+          <td>{{ row.order_date_display }}</td>
+          <td>{{ row.customer_name if row.customer_name else "—" }}</td>
+          <td>{% if row.total_sales is not none %}{{ "%.2f"|format(row.total_sales) }}{% else %}—{% endif %}</td>
+          <td>
+            {% if row.receipt_id %}
+            {{ row.regiva_number }}/{{ row.regiva_year }}
+            {% elif row.expected_regiva_number %}
+            <span class="muted" title="Previsto per data ordine">{{ row.expected_regiva_number }}</span>
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if row.receipt_id %}
+            <a href="/receipts/pdf/{{ row.receipt_id }}" target="_blank" rel="noopener noreferrer">Apri</a>
+            ·
+            <a href="/receipts/pdf/{{ row.receipt_id }}?download=1">Scarica</a>
+            {% else %}
+            —
+            {% endif %}
+          </td>
+          <td>
+            {% if row.receipt_id %}
+            <form method="post" action="/receipts/generate" class="js-wait-form" data-wait-message="Rigenerazione PDF…" style="display:inline; margin:0;">
+              <input type="hidden" name="shopify_order_id" value="{{ row.shopify_order_id }}" />
+              <input type="hidden" name="force_regenerate" value="1" />
+              <input type="hidden" name="page" value="{{ page }}" />
+              <input type="hidden" name="page_size" value="{{ page_size }}" />
+              {% if from_date %}<input type="hidden" name="from_date" value="{{ from_date }}" />{% endif %}
+              {% if to_date %}<input type="hidden" name="to_date" value="{{ to_date }}" />{% endif %}
+              {% if order_q %}<input type="hidden" name="order_q" value="{{ order_q }}" />{% endif %}
+              {% if only_missing %}<input type="hidden" name="only_missing" value="1" />{% endif %}
+              <button type="submit" class="bank-btn-soft" style="font-size:0.85rem; padding:0.2rem 0.5rem;">Rigenera</button>
+            </form>
+            {% else %}
+            <button
+              type="submit"
+              form="receipts-batch-form"
+              name="shopify_order_id"
+              value="{{ row.shopify_order_id }}"
+              class="bank-btn-soft"
+              style="font-size:0.85rem; padding:0.2rem 0.5rem;"
+            >Genera</button>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="8" class="muted">Nessun ordine nel filtro corrente.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pager">
+    {% if has_prev %}
+    <a href="/receipts?page={{ page - 1 }}&amp;{{ filter_qs }}">← Precedente</a>
+    {% endif %}
+    {% if has_next %}
+    <a href="/receipts?page={{ page + 1 }}&amp;{{ filter_qs }}">Successiva →</a>
+    {% endif %}
+  </div>
+</div>
+<script>
+(function () {
+  const all = document.getElementById("receipts-check-all");
+  const boxes = document.querySelectorAll(".receipt-order-cb");
+  if (all) {
+    all.addEventListener("change", function () {
+      boxes.forEach(function (cb) { cb.checked = all.checked; });
+    });
+  }
+  const selMissing = document.getElementById("receipts-select-missing");
+  if (selMissing) {
+    selMissing.addEventListener("click", function () {
+      boxes.forEach(function (cb) { cb.checked = cb.dataset.missing === "1"; });
+      if (all) all.checked = false;
+    });
+  }
+  const clearSel = document.getElementById("receipts-clear-sel");
+  if (clearSel) {
+    clearSel.addEventListener("click", function () {
+      boxes.forEach(function (cb) { cb.checked = false; });
+      if (all) all.checked = false;
+    });
+  }
+})();
+</script>
+{% endblock %}

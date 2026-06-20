@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}{{ table }} · TikTok–Shopify{% endblock %}
+{% block title %}{{ table }} · {{ APP_NAME }}{% endblock %}
 {% block content %}
 <div class="card">
   <h1>{{ table }}</h1>
   <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
   <div style="overflow-x:auto;">
   <table>
-    <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+    <thead><tr>{% for c in columns %}<th>{{ column_labels.get(c, c) if column_labels is defined else c }}</th>{% endfor %}</tr></thead>
     <tbody>
       {% for row in rows %}
       <tr>{% for cell in row %}<td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>
@@ -15,8 +15,9 @@
   </table>
   </div>
   <div class="pager">
-    {% if has_prev %}<a href="/browse/{{ table }}?page={{ page - 1 }}&page_size={{ page_size }}">← Precedente</a>{% endif %}
-    {% if has_next %}<a href="/browse/{{ table }}?page={{ page + 1 }}&page_size={{ page_size }}">Successiva →</a>{% endif %}
+    {% set pq = filter_qs if filter_qs is defined else ('page_size=' ~ page_size) %}
+    {% if has_prev %}<a href="/browse/{{ table }}?page={{ page - 1 }}&{{ pq }}">← Precedente</a>{% endif %}
+    {% if has_next %}<a href="/browse/{{ table }}?page={{ page + 1 }}&{{ pq }}">Successiva →</a>{% endif %}
   </div>
 </div>
 {% endblock %}

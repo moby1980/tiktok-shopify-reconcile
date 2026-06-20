@@ -5,9 +5,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tiktok_shopify_reconcile.bank_match import run_bank_payment_match
-from tiktok_shopify_reconcile.database import ensure_tiktok_stub_tables, import_shopify_payments_upsert
+from tiktok_shopify_reconcile.database import (
+    ensure_tiktok_stub_tables,
+    import_shopify_payments_upsert,
+    import_shopify_payout_transactions_upsert,
+)
 from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema
-from tiktok_shopify_reconcile.shopify_payments import payout_node_to_row
+from tiktok_shopify_reconcile.shopify_payments import balance_node_to_row, payout_node_to_row
 
 
 def test_import_shopify_payments_dedupe_and_update(tmp_path: Path) -> None:
@@ -59,6 +63,48 @@ def test_import_shopify_payments_dedupe_and_update(tmp_path: Path) -> None:
     conn.close()
 
 
+def test_import_balance_transaction_with_source_order_tx_id(tmp_path: Path) -> None:
+    db = tmp_path / "test.db"
+    conn = sqlite3.connect(db)
+    imported_at = datetime.now(timezone.utc).isoformat()
+    row = balance_node_to_row(
+        {
+            "id": "gid://shopify/ShopifyPaymentsBalanceTransaction/555001",
+            "type": "CHARGE",
+            "transactionDate": "2026-05-20T10:00:00Z",
+            "sourceType": "charge",
+            "sourceId": "999",
+            "sourceOrderTransactionId": "777888999",
+            "associatedOrder": {
+                "id": "gid://shopify/Order/8312692834640",
+                "name": "#2490",
+            },
+            "associatedPayout": {"id": "gid://shopify/ShopifyPaymentsPayout/140742984016"},
+            "amount": {"amount": "59.28", "currencyCode": "EUR"},
+            "fee": {"amount": "1.72", "currencyCode": "EUR"},
+            "net": {"amount": "57.56", "currencyCode": "EUR"},
+        },
+        export_source=None,
+    )
+    s1 = import_shopify_payout_transactions_upsert(conn, [row], imported_at)
+    assert s1.inserted == 1
+
+    s2 = import_shopify_payout_transactions_upsert(conn, [row], imported_at)
+    assert s2.skipped == 1
+
+    rec = conn.execute(
+        """
+        SELECT source_order_transaction_id, order_name, shopify_payout_id, shopify_order_id
+        FROM shopify_payout_transactions WHERE balance_transaction_id = '555001'
+        """
+    ).fetchone()
+    assert rec[0] == "777888999"
+    assert rec[1] == "#2490"
+    assert rec[2] == "140742984016"
+    assert rec[3] == "8312692834640"
+    conn.close()
+
+
 def test_bank_match_shopify_payout(tmp_path: Path) -> None:
     db = tmp_path / "test.db"
     conn = sqlite3.connect(db)
@@ -78,6 +124,30 @@ def test_bank_match_shopify_payout(tmp_path: Path) -> None:
                     "gross": {"amount": "729.25", "currencyCode": "EUR"},
                 },
                 export_source=None,
+            )
+        ],
+        imported_at,
+    )
+    import_shopify_payout_transactions_upsert(
+        conn,
+        [
+            balance_node_to_row(
+                {
+                    "id": "gid://shopify/ShopifyPaymentsBalanceTransaction/555001",
+                    "type": "CHARGE",
+                    "transactionDate": "2026-05-20T10:00:00Z",
+                    "sourceOrderTransactionId": "777888999",
+                    "associatedOrder": {
+                        "id": "gid://shopify/Order/8312692834640",
+                        "name": "#2490",
+                    },
+                    "associatedPayout": {"id": "gid://shopify/ShopifyPaymentsPayout/999"},
+                    "amount": {"amount": "59.28", "currencyCode": "EUR"},
+                    "fee": {"amount": "1.72", "currencyCode": "EUR"},
+                    "net": {"amount": "57.56", "currencyCode": "EUR"},
+                },
+                export_source=None,
+                payout_id="999",
             )
         ],
         imported_at,

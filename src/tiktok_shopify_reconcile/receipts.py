@@ -7,11 +7,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tiktok_shopify_reconcile.receipt_build import (
+    RECEIPT_FORMAT_FROM_YEAR,
+    _iso_to_display,
     load_receipt_document,
     order_year_and_iso,
+    should_use_detailed_receipt,
     uses_detailed_receipt_format,
 )
 from tiktok_shopify_reconcile.receipt_pdf import write_receipt_pdf_2026
+from tiktok_shopify_reconcile.receipt_regiva import (
+    build_regiva_rank_map,
+    count_orders_in_year,
+    list_orders_ranked_for_year,
+    order_date_sql_expr,
+    regiva_number_for_order,
+    update_regiva_sequence_year,
+)
 from tiktok_shopify_reconcile.database import ensure_shopify_table
 from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema, rebuild_reconciliation_detail_view
 
@@ -27,21 +38,178 @@ class ReceiptResult:
     regiva_year: int
     regiva_number: int
     pdf_path: Path
+    created: bool = True
 
 
-def _next_regiva(conn: sqlite3.Connection, year: int) -> int:
-    conn.execute(
-        "INSERT INTO regiva_sequence (year, last_number) VALUES (?, 0) ON CONFLICT(year) DO NOTHING",
+@dataclass
+class ReceiptOrderRow:
+    shopify_order_id: int
+    order_label: str
+    customer_name: str | None
+    total_sales: float | None
+    order_date_display: str
+    receipt_id: int | None
+    regiva_year: int | None
+    regiva_number: int | None
+    pdf_relpath: str | None
+    uses_detailed_format: bool
+    expected_regiva_number: int | None = None
+
+
+@dataclass
+class ReceiptListStats:
+    shown: int
+    missing_on_page: int
+    with_receipt_on_page: int
+    regiva_year: int | None = None
+    regiva_last_number: int | None = None
+    orders_in_year: int | None = None
+    receipts_in_year: int | None = None
+
+
+def _receipt_pdf_relpath(year: int, regiva_n: int, order_name: str) -> Path:
+    slug = _safe_filename_part(str(order_name).replace("#", ""))
+    return Path("ricevute") / str(year) / f"REGIVA-{regiva_n}-{slug}.pdf"
+
+
+def sync_regiva_numbers_for_year(
+    conn: sqlite3.Connection,
+    year: int,
+    data_dir: Path,
+    *,
+    regenerate_ids: set[int] | None = None,
+) -> list[int]:
+    """
+    Allinea progressivi REGIVA alla posizione cronologica nell'anno.
+    Rigenera PDF se il numero o il percorso cambiano (o se l'ordine è in regenerate_ids).
+    """
+    rank = build_regiva_rank_map(conn, year)
+    if not rank:
+        update_regiva_sequence_year(conn, year)
+        return []
+
+    receipts = conn.execute(
+        """
+        SELECT r.id, r.shopify_order_id, r.regiva_number, r.pdf_relpath,
+               s.order_name, s.customer_name, s.total_sales,
+               s.order_date, s.paid_at, s.order_created_at
+        FROM receipts r
+        JOIN shopify_orders s ON s.shopify_order_id = r.shopify_order_id
+        WHERE r.regiva_year = ?
+        ORDER BY r.id
+        """,
         (year,),
+    ).fetchall()
+    if not receipts:
+        update_regiva_sequence_year(conn, year)
+        return []
+
+    for rid, *_ in receipts:
+        conn.execute(
+            "UPDATE receipts SET regiva_number = ? WHERE id = ?",
+            (-int(rid), int(rid)),
+        )
+
+    changed: list[int] = []
+    data_dir = data_dir.resolve()
+    for row in receipts:
+        rid, oid, old_n, old_rel, order_name, customer_name, total_sales, od, pa, oc = row
+        oid = int(oid)
+        new_n = rank.get(oid)
+        if new_n is None:
+            continue
+        on = str(order_name) if order_name else f"#{oid}"
+        order_y, _ = order_year_and_iso(od, pa, oc)
+        full_rel = _receipt_pdf_relpath(year, new_n, on)
+        out_abs = (data_dir / full_rel).resolve()
+        old_n_int = int(old_n)
+        old_rel_s = str(old_rel or "").replace("\\", "/")
+        new_rel_s = str(full_rel).replace("\\", "/")
+        must_regen = (
+            regenerate_ids is not None and oid in regenerate_ids
+        ) or new_n != old_n_int or old_rel_s != new_rel_s
+        if must_regen:
+            out_abs.parent.mkdir(parents=True, exist_ok=True)
+            net, vat, gross = _write_receipt_pdf(
+                conn,
+                shopify_order_id=oid,
+                order_y=order_y,
+                regiva_n=new_n,
+                y=year,
+                out_abs=out_abs,
+                order_name=on,
+                customer_name=str(customer_name or ""),
+                total_sales=total_sales,
+            )
+            conn.execute(
+                """
+                UPDATE receipts SET
+                  regiva_number = ?, pdf_relpath = ?,
+                  order_name = ?, customer_name = ?,
+                  total_net = ?, total_vat = ?, total_gross = ?
+                WHERE id = ?
+                """,
+                (
+                    new_n,
+                    new_rel_s,
+                    on,
+                    customer_name,
+                    net,
+                    vat,
+                    gross,
+                    int(rid),
+                ),
+            )
+            if old_rel_s and old_rel_s != new_rel_s:
+                old_path = (data_dir / old_rel_s).resolve()
+                if old_path.is_file() and old_path != out_abs:
+                    try:
+                        old_path.unlink()
+                    except OSError:
+                        pass
+            changed.append(int(rid))
+        else:
+            conn.execute(
+                "UPDATE receipts SET regiva_number = ? WHERE id = ?",
+                (new_n, int(rid)),
+            )
+
+    update_regiva_sequence_year(conn, year)
+    return changed
+
+
+def _write_receipt_pdf(
+    conn: sqlite3.Connection,
+    *,
+    shopify_order_id: int,
+    order_y: int,
+    regiva_n: int,
+    y: int,
+    out_abs: Path,
+    order_name: str,
+    customer_name: str,
+    total_sales: object,
+) -> tuple[float, float, float]:
+    if should_use_detailed_receipt(conn, shopify_order_id, order_y):
+        doc = load_receipt_document(
+            conn, shopify_order_id, regiva_number=regiva_n, regiva_year=y
+        )
+        write_receipt_pdf_2026(out_abs, doc)
+        return doc.total_net, doc.total_vat, doc.total_gross
+    gross = float(total_sales) if total_sales is not None else 0.0
+    net = round(gross / 1.22, 2)
+    vat = round(gross - net, 2)
+    on = str(order_name) if order_name else f"#{shopify_order_id}"
+    _write_receipt_pdf_legacy(
+        out_abs,
+        regiva_number=regiva_n,
+        order_label=on,
+        customer_name=str(customer_name or ""),
+        net=net,
+        vat=vat,
+        gross=gross,
     )
-    row = conn.execute(
-        "SELECT last_number FROM regiva_sequence WHERE year = ?", (year,)
-    ).fetchone()
-    n = int(row[0]) + 1
-    conn.execute(
-        "UPDATE regiva_sequence SET last_number = ? WHERE year = ?", (n, year)
-    )
-    return n
+    return net, vat, gross
 
 
 def create_receipt_for_shopify_order(
@@ -50,10 +218,13 @@ def create_receipt_for_shopify_order(
     shopify_order_id: int,
     data_dir: Path | None = None,
     year: int | None = None,
+    force_regenerate: bool = False,
+    skip_year_sync: bool = False,
 ) -> ReceiptResult:
-    """Crea ricevuta (1:1 ordine Shopify). Dal 2026: PDF dettagliato con righe e IVA 22%."""
-    data_dir = data_dir or Path("data")
+    """Crea ricevuta (1:1 ordine Shopify). Progressivo = posizione per data ordine nell'anno."""
+    data_dir = (data_dir or Path("data")).resolve()
     conn = sqlite3.connect(db_path)
+    created = True
     try:
         ensure_extended_schema(conn)
         ensure_shopify_table(conn)
@@ -69,74 +240,131 @@ def create_receipt_for_shopify_order(
             raise ValueError(f"Ordine Shopify {shopify_order_id} non trovato")
         _, order_name, customer_name, total_sales, order_date, paid_at, order_created_at = row
         order_y, _ = order_year_and_iso(order_date, paid_at, order_created_at)
-        y = year if year is not None else order_y
+        y = order_y if year is None else year
+        if year is not None and year != order_y:
+            raise ValueError(
+                f"Ordine {shopify_order_id} è del {order_y}, non dell'anno {year} richiesto"
+            )
 
         existing = conn.execute(
             "SELECT id, regiva_year, regiva_number, pdf_relpath FROM receipts WHERE shopify_order_id = ?",
             (shopify_order_id,),
         ).fetchone()
-        if existing:
+        on = str(order_name) if order_name else f"#{shopify_order_id}"
+        now = datetime.now(timezone.utc).isoformat()
+
+        if existing and not force_regenerate:
             rid, ryear, rnum, rel = existing
-            base = data_dir.resolve()
+            created = False
+            out_abs = (
+                (data_dir / str(rel)) if rel else data_dir / _receipt_pdf_relpath(int(ryear), int(rnum), on)
+            )
+            if not skip_year_sync:
+                sync_regiva_numbers_for_year(conn, int(ryear), data_dir)
+                row2 = conn.execute(
+                    "SELECT regiva_number, pdf_relpath FROM receipts WHERE id = ?",
+                    (int(rid),),
+                ).fetchone()
+                if row2:
+                    rnum, rel = row2[0], row2[1]
+                    out_abs = (data_dir / str(rel)) if rel else out_abs
+            conn.commit()
             return ReceiptResult(
-                receipt_id=rid,
+                receipt_id=int(rid),
                 regiva_year=int(ryear),
                 regiva_number=int(rnum),
-                pdf_path=(base / rel) if rel else base / "ricevute" / f"REGIVA-{rnum}-{_safe_filename_part(str(order_name))}.pdf",
+                pdf_path=out_abs.resolve(),
+                created=False,
             )
 
-        regiva_n = _next_regiva(conn, y)
-        on = str(order_name) if order_name else f"#{shopify_order_id}"
-        slug = _safe_filename_part(on.replace("#", ""))
-        rel_dir = Path("ricevute") / str(y)
-        fname = f"REGIVA-{regiva_n}-{slug}.pdf"
-        full_rel = rel_dir / fname
+        sync_regiva_numbers_for_year(conn, y, data_dir)
+        regiva_n = regiva_number_for_order(conn, shopify_order_id, y)
+        full_rel = _receipt_pdf_relpath(y, regiva_n, on)
         out_abs = (data_dir / full_rel).resolve()
         out_abs.parent.mkdir(parents=True, exist_ok=True)
-
-        if uses_detailed_receipt_format(order_y):
-            doc = load_receipt_document(
-                conn, shopify_order_id, regiva_number=regiva_n, regiva_year=y
-            )
-            write_receipt_pdf_2026(out_abs, doc)
-            net, vat, gross = doc.total_net, doc.total_vat, doc.total_gross
-        else:
-            gross = float(total_sales) if total_sales is not None else 0.0
-            net = round(gross / 1.22, 2)
-            vat = round(gross - net, 2)
-            _write_receipt_pdf_legacy(
-                out_abs,
-                regiva_number=regiva_n,
-                order_label=on,
-                customer_name=str(customer_name or ""),
-                net=net,
-                vat=vat,
-                gross=gross,
-            )
-
-        now = datetime.now(timezone.utc).isoformat()
-        cur = conn.execute(
-            """
-            INSERT INTO receipts (
-              shopify_order_id, order_name, regiva_year, regiva_number,
-              customer_name, vat_rate, total_net, total_vat, total_gross,
-              pdf_relpath, created_at
-            ) VALUES (?, ?, ?, ?, ?, 22, ?, ?, ?, ?, ?)
-            """,
-            (
-                shopify_order_id,
-                on,
-                y,
-                regiva_n,
-                customer_name,
-                net,
-                vat,
-                gross,
-                str(full_rel).replace("\\", "/"),
-                now,
-            ),
+        net, vat, gross = _write_receipt_pdf(
+            conn,
+            shopify_order_id=shopify_order_id,
+            order_y=order_y,
+            regiva_n=regiva_n,
+            y=y,
+            out_abs=out_abs,
+            order_name=on,
+            customer_name=str(customer_name or ""),
+            total_sales=total_sales,
         )
-        rid = int(cur.lastrowid)
+        rel_s = str(full_rel).replace("\\", "/")
+
+        if existing and force_regenerate:
+            rid = int(existing[0])
+            old_rel = str(existing[3] or "").replace("\\", "/")
+            conn.execute(
+                """
+                UPDATE receipts SET
+                  regiva_year = ?, regiva_number = ?,
+                  order_name = ?, customer_name = ?,
+                  total_net = ?, total_vat = ?, total_gross = ?,
+                  pdf_relpath = ?
+                WHERE id = ?
+                """,
+                (
+                    y,
+                    regiva_n,
+                    on,
+                    customer_name,
+                    net,
+                    vat,
+                    gross,
+                    rel_s,
+                    rid,
+                ),
+            )
+            if old_rel and old_rel != rel_s:
+                old_path = (data_dir / old_rel).resolve()
+                if old_path.is_file() and old_path != out_abs:
+                    try:
+                        old_path.unlink()
+                    except OSError:
+                        pass
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO receipts (
+                  shopify_order_id, order_name, regiva_year, regiva_number,
+                  customer_name, vat_rate, total_net, total_vat, total_gross,
+                  pdf_relpath, created_at
+                ) VALUES (?, ?, ?, ?, ?, 22, ?, ?, ?, ?, ?)
+                """,
+                (
+                    shopify_order_id,
+                    on,
+                    y,
+                    regiva_n,
+                    customer_name,
+                    net,
+                    vat,
+                    gross,
+                    rel_s,
+                    now,
+                ),
+            )
+            rid = int(cur.lastrowid)
+
+        if not skip_year_sync:
+            sync_regiva_numbers_for_year(
+                conn,
+                y,
+                data_dir,
+                regenerate_ids={shopify_order_id} if force_regenerate else None,
+            )
+            row2 = conn.execute(
+                "SELECT regiva_number, pdf_relpath FROM receipts WHERE id = ?",
+                (rid,),
+            ).fetchone()
+            if row2:
+                regiva_n = int(row2[0])
+                if row2[1]:
+                    out_abs = (data_dir / str(row2[1])).resolve()
 
         conn.execute(
             """
@@ -163,6 +391,7 @@ def create_receipt_for_shopify_order(
         regiva_year=y,
         regiva_number=regiva_n,
         pdf_path=out_abs,
+        created=created,
     )
 
 
@@ -182,6 +411,9 @@ def _write_receipt_pdf_legacy(
     c = canvas.Canvas(str(path), pagesize=A4)
     w, h = A4
     y = h - 50
+    c.setFont("Helvetica-Bold", 18)
+    c.drawString(50, y, "NIXXIS")
+    y -= 22
     c.setFont("Helvetica-Bold", 14)
     c.drawString(50, y, "Ricevuta / Documento di vendita (struttura semplificata)")
     y -= 28
@@ -208,3 +440,259 @@ def _write_receipt_pdf_legacy(
     )
     c.showPage()
     c.save()
+
+
+def get_regiva_progress(conn: sqlite3.Connection, year: int) -> int:
+    row = conn.execute(
+        """
+        SELECT COALESCE(MAX(regiva_number), 0)
+        FROM receipts WHERE regiva_year = ?
+        """,
+        (year,),
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def count_receipts_in_year(conn: sqlite3.Connection, year: int) -> int:
+    row = conn.execute(
+        "SELECT COUNT(*) FROM receipts WHERE regiva_year = ?",
+        (year,),
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def fetch_receipt_order_rows(
+    db_path: Path,
+    *,
+    from_date: str | None,
+    to_date: str | None,
+    order_search: str | None,
+    only_missing: bool,
+    limit: int,
+    offset: int,
+) -> tuple[list[ReceiptOrderRow], bool, ReceiptListStats]:
+    """Ordini Shopify con stato ricevuta REGIVA (per UI generazione)."""
+    conn = sqlite3.connect(db_path)
+    try:
+        ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
+        cur = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shopify_orders'",
+        )
+        if cur.fetchone() is None:
+            return [], False, ReceiptListStats(0, 0, 0, None, None)
+
+        date_expr = order_date_sql_expr()
+        where: list[str] = ["1 = 1"]
+        params: list[object] = []
+        if from_date and from_date.strip():
+            where.append(f"substr({date_expr}, 1, 10) >= ?")
+            params.append(from_date.strip()[:10])
+        if to_date and to_date.strip():
+            where.append(f"substr({date_expr}, 1, 10) <= ?")
+            params.append(to_date.strip()[:10])
+        if only_missing:
+            where.append("r.id IS NULL")
+        if order_search and order_search.strip():
+            q = f"%{order_search.strip()}%"
+            where.append(
+                "(CAST(s.shopify_order_id AS TEXT) LIKE ? OR "
+                "COALESCE(s.order_name, '') LIKE ? OR "
+                "COALESCE(s.order_label, '') LIKE ? OR "
+                "COALESCE(s.customer_name, '') LIKE ?)"
+            )
+            params.extend([q, q, q, q])
+        wsql = " AND ".join(where)
+        sql = f"""
+            SELECT
+              s.shopify_order_id,
+              COALESCE(s.order_label, s.order_name, '#' || s.shopify_order_id) AS order_label,
+              s.customer_name,
+              s.total_sales,
+              s.order_date,
+              s.paid_at,
+              s.order_created_at,
+              r.id AS receipt_id,
+              r.regiva_year,
+              r.regiva_number,
+              r.pdf_relpath
+            FROM shopify_orders s
+            LEFT JOIN receipts r ON r.shopify_order_id = s.shopify_order_id
+            WHERE {wsql}
+            ORDER BY ({date_expr} IS NULL), {date_expr} DESC, s.shopify_order_id DESC
+            LIMIT ? OFFSET ?
+        """
+        params.extend([limit + 1, offset])
+        raw = conn.execute(sql, params).fetchall()
+        has_next = len(raw) > limit
+        raw = raw[:limit]
+
+        regiva_year: int | None = None
+        regiva_last: int | None = None
+        orders_in_year: int | None = None
+        receipts_in_year: int | None = None
+        rank_map: dict[int, int] = {}
+        if from_date and len(from_date.strip()) >= 4:
+            try:
+                regiva_year = int(from_date.strip()[:4])
+                rank_map = build_regiva_rank_map(conn, regiva_year)
+                regiva_last = get_regiva_progress(conn, regiva_year)
+                orders_in_year = count_orders_in_year(conn, regiva_year)
+                receipts_in_year = count_receipts_in_year(conn, regiva_year)
+            except ValueError:
+                pass
+
+        rows: list[ReceiptOrderRow] = []
+        missing_n = with_n = 0
+        for r in raw:
+            order_y, iso = order_year_and_iso(r[4], r[5], r[6])
+            disp = iso
+            if iso and len(iso) >= 10:
+                disp = _iso_to_display(iso[:10])
+            has_rec = r[7] is not None
+            if has_rec:
+                with_n += 1
+            else:
+                missing_n += 1
+            oid = int(r[0])
+            expected = rank_map.get(oid) if rank_map else None
+            rows.append(
+                ReceiptOrderRow(
+                    shopify_order_id=oid,
+                    order_label=str(r[1] or ""),
+                    customer_name=r[2],
+                    total_sales=float(r[3]) if r[3] is not None else None,
+                    order_date_display=disp or "—",
+                    receipt_id=int(r[7]) if r[7] is not None else None,
+                    regiva_year=int(r[8]) if r[8] is not None else None,
+                    regiva_number=int(r[9]) if r[9] is not None else None,
+                    expected_regiva_number=expected,
+                    pdf_relpath=str(r[10]) if r[10] else None,
+                    uses_detailed_format=should_use_detailed_receipt(
+                        conn, oid, order_y
+                    ),
+                )
+            )
+        stats = ReceiptListStats(
+            shown=len(rows),
+            missing_on_page=missing_n,
+            with_receipt_on_page=with_n,
+            regiva_year=regiva_year,
+            regiva_last_number=regiva_last,
+            orders_in_year=orders_in_year,
+            receipts_in_year=receipts_in_year,
+        )
+        return rows, has_next, stats
+    finally:
+        conn.close()
+
+
+def create_receipts_batch(
+    *,
+    db_path: Path,
+    shopify_order_ids: list[int],
+    data_dir: Path | None = None,
+    regiva_year: int | None = None,
+    force_regenerate: bool = False,
+) -> tuple[list[ReceiptResult], list[tuple[int, str]]]:
+    """Genera ricevute per più ordini; errori per singolo ID."""
+    data_dir = (data_dir or Path("data")).resolve()
+    ok: list[ReceiptResult] = []
+    err: list[tuple[int, str]] = []
+    seen: set[int] = set()
+    years_touched: set[int] = set()
+    for oid in shopify_order_ids:
+        if oid in seen:
+            continue
+        seen.add(oid)
+        try:
+            res = create_receipt_for_shopify_order(
+                db_path=db_path,
+                shopify_order_id=oid,
+                data_dir=data_dir,
+                year=regiva_year,
+                force_regenerate=force_regenerate,
+                skip_year_sync=True,
+            )
+            ok.append(res)
+            years_touched.add(res.regiva_year)
+        except Exception as e:
+            err.append((oid, str(e)))
+    if years_touched:
+        conn = sqlite3.connect(db_path)
+        try:
+            ensure_extended_schema(conn)
+            for y in sorted(years_touched):
+                sync_regiva_numbers_for_year(
+                    conn,
+                    y,
+                    data_dir,
+                    regenerate_ids=set(shopify_order_ids) if force_regenerate else None,
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    return ok, err
+
+
+def generate_missing_receipts_for_year(
+    *,
+    db_path: Path,
+    year: int,
+    data_dir: Path | None = None,
+    force_regenerate: bool = False,
+) -> tuple[list[ReceiptResult], list[tuple[int, str]]]:
+    """Genera tutte le ricevute mancanti dell'anno, dal primo ordine cronologico."""
+    data_dir = (data_dir or Path("data")).resolve()
+    conn = sqlite3.connect(db_path)
+    try:
+        ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
+        ranked = list_orders_ranked_for_year(conn, year)
+        ids: list[int] = []
+        for oid, _, _ in ranked:
+            row = conn.execute(
+                "SELECT id FROM receipts WHERE shopify_order_id = ?",
+                (oid,),
+            ).fetchone()
+            if force_regenerate or row is None:
+                ids.append(oid)
+    finally:
+        conn.close()
+    if not ids:
+        return [], []
+    return create_receipts_batch(
+        db_path=db_path,
+        shopify_order_ids=ids,
+        data_dir=data_dir,
+        regiva_year=year,
+        force_regenerate=force_regenerate,
+    )
+
+
+def resolve_receipt_pdf_path(
+    db_path: Path,
+    receipt_id: int,
+    *,
+    data_dir: Path | None = None,
+) -> Path:
+    data_dir = (data_dir or Path("data")).resolve()
+    conn = sqlite3.connect(db_path)
+    try:
+        ensure_extended_schema(conn)
+        row = conn.execute(
+            "SELECT pdf_relpath FROM receipts WHERE id = ?", (receipt_id,)
+        ).fetchone()
+        if not row or not row[0]:
+            raise FileNotFoundError(f"Ricevuta {receipt_id} senza PDF")
+        rel = str(row[0]).replace("\\", "/")
+        path = (data_dir / rel).resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f"File non trovato: {path}")
+        try:
+            path.relative_to(data_dir)
+        except ValueError as e:
+            raise ValueError("Percorso PDF non consentito") from e
+        return path
+    finally:
+        conn.close()

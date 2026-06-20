@@ -98,6 +98,8 @@ def _is_auto_generated_reconcile_ref(ref: object) -> bool:
         return True
     if s.startswith("SP:"):
         return True
+    if s.startswith("KL:"):
+        return True
     parts = [p.strip() for p in s.split("|") if p.strip()]
     if not parts:
         return True
@@ -151,6 +153,99 @@ def _load_payment_order_links(
     out_tids = {pid: sorted(tids) for pid, tids in payment_to_tids.items()}
     out_fee = {pid: round(total, 2) for pid, total in payment_to_fee.items()}
     return out_tids, out_fee
+
+
+def parse_shopify_payout_ids(
+    *,
+    reconcile_ref: str | None = None,
+    shopify_payout_ids: str | None = None,
+) -> list[str]:
+    """ID payout da ``SP:…`` nel riferimento e/o colonna ``shopify_payout_ids``."""
+    out: list[str] = []
+    seen: set[str] = set()
+    ref = str(reconcile_ref or "").strip()
+    for part in ref.split("|"):
+        p = part.strip()
+        if len(p) >= 4 and p[:3].upper() == "SP:":
+            pid = p[3:].strip()
+            if pid and pid not in seen:
+                seen.add(pid)
+                out.append(pid)
+    col = str(shopify_payout_ids or "").strip()
+    for part in col.split("|"):
+        pid = part.strip()
+        if pid and pid not in seen:
+            seen.add(pid)
+            out.append(pid)
+    return out
+
+
+def _shopify_order_labels_from_payout_ids(
+    conn: sqlite3.Connection,
+    payout_ids: list[str],
+) -> str | None:
+    """Etichette ordine (#…) da ``shopify_payout_transactions`` per payout abbinati in banca."""
+    if not payout_ids:
+        return None
+    cur = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shopify_payout_transactions'",
+    )
+    if cur.fetchone() is None:
+        return None
+    placeholders = ",".join("?" * len(payout_ids))
+    rows = conn.execute(
+        f"""
+        SELECT DISTINCT shopify_order_id, order_name
+        FROM shopify_payout_transactions
+        WHERE shopify_payout_id IN ({placeholders})
+        ORDER BY order_name, shopify_order_id
+        """,
+        payout_ids,
+    ).fetchall()
+    labels: list[str] = []
+    seen_labels: set[str] = set()
+    for oid_raw, order_name in rows:
+        label = str(order_name).strip() if order_name else ""
+        if not label and oid_raw is not None:
+            s = str(oid_raw).strip()
+            if s.isdigit():
+                label = f"#{s}"
+            elif s:
+                label = s
+        if label and label not in seen_labels:
+            seen_labels.add(label)
+            labels.append(label)
+    return "|".join(labels) if labels else None
+
+
+def _backfill_shopify_labels_for_payout_matches(conn: sqlite3.Connection) -> int:
+    """Imposta ``shopify_order_labels`` sulle righe SP già abbinate senza etichette."""
+    cur = conn.execute(
+        """
+        SELECT id, reconcile_ref, shopify_payout_ids
+        FROM bank_transactions
+        WHERE (
+          reconcile_ref LIKE 'SP:%'
+          OR (shopify_payout_ids IS NOT NULL AND TRIM(shopify_payout_ids) != '')
+        )
+        AND (shopify_order_labels IS NULL OR TRIM(shopify_order_labels) = '')
+        """
+    )
+    updated = 0
+    for row in cur.fetchall():
+        payout_ids = parse_shopify_payout_ids(
+            reconcile_ref=row[1],
+            shopify_payout_ids=row[2],
+        )
+        labels = _shopify_order_labels_from_payout_ids(conn, payout_ids)
+        if not labels:
+            continue
+        conn.execute(
+            "UPDATE bank_transactions SET shopify_order_labels = ? WHERE id = ?",
+            (labels, row[0]),
+        )
+        updated += 1
+    return updated
 
 
 def _shopify_order_labels_text(
@@ -438,6 +533,7 @@ def run_bank_payment_match(
                 payout_ids = sorted({pid for pid, _, __ in sp_hits})
                 ref_sp = "SP:" + "|".join(payout_ids) if len(payout_ids) > 1 else f"SP:{payout_ids[0]}"
                 payout_ids_text = "|".join(payout_ids)
+                sp_order_labels = _shopify_order_labels_from_payout_ids(conn, payout_ids)
                 existing_ref = conn.execute(
                     "SELECT COALESCE(reconcile_ref, '') FROM bank_transactions WHERE id = ?",
                     (bank_id,),
@@ -448,19 +544,19 @@ def run_bank_payment_match(
                         UPDATE bank_transactions
                         SET reconcile_ref = ?, shopify_payout_ids = ?,
                             tiktok_fee_amount = NULL, tiktok_payment_ids = NULL,
-                            shopify_order_labels = NULL
+                            shopify_order_labels = ?
                         WHERE id = ?
                         """,
-                        (ref_sp, payout_ids_text, bank_id),
+                        (ref_sp, payout_ids_text, sp_order_labels, bank_id),
                     )
                 else:
                     conn.execute(
                         """
                         UPDATE bank_transactions
-                        SET shopify_payout_ids = ?
+                        SET shopify_payout_ids = ?, shopify_order_labels = COALESCE(?, shopify_order_labels)
                         WHERE id = ?
                         """,
-                        (payout_ids_text, bank_id),
+                        (payout_ids_text, sp_order_labels, bank_id),
                     )
                 matched += 1
                 matched_shopify += 1
@@ -687,6 +783,7 @@ def run_bank_payment_match(
                     ),
                 )
 
+        _backfill_shopify_labels_for_payout_matches(conn)
         rebuild_reconciliation_detail_view(conn)
         conn.commit()
     finally:

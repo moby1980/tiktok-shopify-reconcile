@@ -1,0 +1,18 @@
+Web labeling interface creare le label di spedizione
+_______________________________________________________
+
+
+1) partiamo dagli ordini di shopify da qui estraiamo i dati della spedizione dell'ordine e selezioniamo quelli per le label
+2) Dati da quesndere dall'ordine 'Email', 'shipping name',	'shipping add',	'shipping cit',	'shipping zip',	'shipping prov','shipping cou','shipping note '
+3) Aggiungi i dati quali :dimensioni del collo/i peso indicativo dei colli
+4) questi ultimi dati finiscono di comporre la form delle label da stampare 
+5) salva i dati della form attraverso il bottone "salva" e vengono inserit  in una tabella shipping
+6) nella form ci sarà un altro bottone per "valida" i dati renderli disponibili per la fase di stampa e un altro bottone 'stampa'
+7) Per stampare usiamo web labeling https://weblabeling.gls-italy.com/ ci si accede da web con usr/password
+8) usiamo playwright per automatizzare la stampa
+9) mappare i campi di web labeling con i campi della tabella shipping
+10) se il campo shipping Country è ITALIA allora stampa nazionale altrimenti stampa internazionale
+11) per IT campo destinatario = 'shipping name' , provincia = 'shipping prov' , città = 'shipping cit' , indirizzo = 'shipping add' , CAP = 'shipping zip' , note = 'shipping note' 
+12) campi del punto 3 sono precaricati con questi Colli =1	,BDA/DDT = shopify ordine(#2024) , Peso Reale Kg.= 1, Peso Volume =1   
+13) un bottone attiva la stampa su web labelling per tutte le spedizioni validate ma non stampate
+14)dopo la stampa della etichette si deve aggiornare la tabella shipping con il numero di tracking e mettere questa info nella tabella dello shipping 

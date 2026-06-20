@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{% block title %}TikTok–Shopify{% endblock %}</title>
+  <title>{% block title %}{{ APP_NAME }}{% endblock %}</title>
   <style>
     :root { font-family: system-ui, sans-serif; color: #1a1a1a; background: #f6f6f8; }
     body { margin: 0; line-height: 1.5; }
@@ -23,6 +23,50 @@
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
     }
     header a { color: #9cf; text-decoration: none; white-space: nowrap; }
+    header .brand { color: #fff; font-weight: 600; margin-right: 0.25rem; white-space: nowrap; }
+    header .work-year-form {
+      display: flex;
+      gap: 0.35rem;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-left: auto;
+    }
+    header .work-year-form label { color: #bbb; margin: 0; font-size: 0.75rem; }
+    header .work-year-form input[type=number] {
+      width: 4.5rem;
+      padding: 0.25rem 0.4rem;
+      border-radius: 4px;
+      border: 1px solid #444;
+      background: #222;
+      color: #fff;
+      font-size: 0.8125rem;
+    }
+    header .work-year-form button {
+      padding: 0.25rem 0.55rem;
+      border-radius: 4px;
+      border: 1px solid #555;
+      background: #333;
+      color: #eee;
+      cursor: pointer;
+      font-size: 0.75rem;
+    }
+    header .work-year-form button:hover { background: #444; }
+    header .work-year-badge {
+      color: #b8e986;
+      font-size: 0.75rem;
+      white-space: nowrap;
+    }
+    .work-year-banner {
+      max-width: 1200px;
+      margin: 0.65rem auto 0;
+      padding: 0.5rem 1.25rem;
+      font-size: 0.875rem;
+      color: #334155;
+      background: #e8f4fc;
+      border: 1px solid #b8d9f0;
+      border-radius: 6px;
+    }
+    .work-year-banner a { color: #0369a1; }
     main { max-width: 1200px; margin: 0 auto; padding: 1.25rem; }
     .card { background: #fff; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1rem;
             box-shadow: 0 1px 3px rgba(0,0,0,.08); }
@@ -48,7 +92,9 @@
     .bank-toolbar form { margin: 0; }
     .bank-toolbar label { margin: 0; align-self: center; font-size: 0.875rem; color: #334155; }
     .bank-toolbar input.bank-input-light,
-    .bank-toolbar select.bank-input-light {
+    .bank-toolbar select.bank-input-light,
+    .bank-toolbar input[type=date],
+    .bank-toolbar input[type=datetime-local] {
       margin: 0;
       display: inline-block;
       vertical-align: middle;
@@ -99,6 +145,87 @@
     }
     .upload-checkbox input { margin: 0.2rem 0 0; flex-shrink: 0; }
 
+    /* Attività — palette condivisa (badge, sezioni Kanban, timeline) */
+    .activity-badge {
+      display: inline-block;
+      padding: 0.1rem 0.45rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      line-height: 1.35;
+    }
+    .activity-badge--nuovo { background: #e0e7ff; color: #3730a3; }
+    .activity-badge--in_corso { background: #fef3c7; color: #b45309; }
+    .activity-badge--terminato { background: #dcfce7; color: #166534; }
+    .activity-badge--alta { background: #fee2e2; color: #991b1b; }
+    .activity-badge--media { background: #fef3c7; color: #b45309; }
+    .activity-badge--bassa { background: #f1f5f9; color: #475569; }
+    .activity-badge--overdue { background: #ffedd5; color: #c2410c; }
+    .activity-badge--note { background: #dbeafe; color: #1d4ed8; }
+    .activity-badge--status { background: #dcfce7; color: #166534; }
+    .activity-badge--system { background: #f1f5f9; color: #475569; }
+
+    .activity-zone--nuovo { background: #f5f7ff; border-top: 3px solid #6366f1; }
+    .activity-zone--nuovo table th { background: #e0e7ff; color: #3730a3; }
+    .activity-zone--in_corso { background: #fffbeb; border-top: 3px solid #f59e0b; }
+    .activity-zone--in_corso table th { background: #fef3c7; color: #b45309; }
+    .activity-zone--terminato { background: #f0fdf4; border-top: 3px solid #22c55e; }
+    .activity-zone--terminato table th { background: #dcfce7; color: #166534; }
+
+    .activity-tab-header--nuovo { background: #312e81; color: #e0e7ff; }
+    .activity-tab-header--nuovo.is-active { background: #e0e7ff; color: #3730a3; }
+    .activity-tab-header--nuovo.is-active .activity-zone-count { background: #3730a3; color: #fff; }
+    .activity-tab-header--corso { background: #b45309; color: #fffbeb; }
+    .activity-tab-header--corso.is-active { background: #fef3c7; color: #b45309; }
+    .activity-tab-header--corso.is-active .activity-zone-count { background: #f59e0b; color: #fff; }
+    .activity-tab-header--done { background: #14532d; color: #dcfce7; }
+    .activity-tab-header--done.is-active { background: #dcfce7; color: #166534; }
+    .activity-tab-header--done.is-active .activity-zone-count { background: #166534; color: #fff; }
+
+    .activity-timeline-col--content {
+      background: #f5f7ff;
+      border-color: #c7d2fe;
+    }
+    .activity-timeline-col--content .activity-timeline-col-title {
+      color: #3730a3;
+      background: #e0e7ff;
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+    }
+    .activity-timeline-col--workflow {
+      background: #f0fdf4;
+      border-color: #bbf7d0;
+    }
+    .activity-timeline-col--workflow .activity-timeline-col-title {
+      color: #166534;
+      background: #dcfce7;
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+    }
+    .activity-event--note {
+      border-left-color: #6366f1;
+      background: #fff;
+    }
+    .activity-event--note .activity-event-type { color: #3730a3; }
+    .activity-event--status {
+      border-left-color: #22c55e;
+      background: #fff;
+    }
+    .activity-event--status .activity-event-type { color: #166534; }
+    .activity-event--system {
+      border-left-color: #94a3b8;
+      background: #f8fafc;
+    }
+    .activity-event--system .activity-event-type { color: #475569; }
+    .activity-row--overdue { background: #fff7ed; }
+    .activity-row--overdue td:first-child { border-left: 3px solid #f59e0b; }
+
+    .activity-detail-card--nuovo { border-top: 4px solid #6366f1; background: linear-gradient(180deg, #f5f7ff 0%, #fff 4rem); }
+    .activity-detail-card--in_corso { border-top: 4px solid #f59e0b; background: linear-gradient(180deg, #fffbeb 0%, #fff 4rem); }
+    .activity-detail-card--terminato { border-top: 4px solid #22c55e; background: linear-gradient(180deg, #f0fdf4 0%, #fff 4rem); }
+
     /* Overlay attesa operazioni lunghe */
     .tsr-wait-overlay {
       position: fixed;
@@ -144,11 +271,72 @@
       font-size: 0.82rem;
     }
     body.tsr-wait-active { overflow: hidden; }
+
+    /* Pulsanti icona compatti (download, modifica, elimina) */
+    .icon-action-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.65rem;
+      height: 1.65rem;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #475569;
+      border-radius: 6px;
+      text-decoration: none;
+      cursor: pointer;
+      padding: 0;
+      line-height: 1;
+      font: inherit;
+    }
+    .icon-action-btn:hover {
+      background: #e0f2fe;
+      border-color: #7dd3fc;
+      color: #0369a1;
+    }
+    .icon-action-btn--danger:hover {
+      background: #fef2f2;
+      border-color: #fca5a5;
+      color: #dc2626;
+    }
+    .icon-action-btn svg { display: block; }
+    .icon-action-btn--text {
+      width: auto;
+      height: auto;
+      padding: 0.35rem 0.65rem;
+      gap: 0.35rem;
+      font-size: 0.85rem;
+    }
+    .icon-delete-form {
+      display: inline;
+      margin: 0;
+      vertical-align: middle;
+    }
+    .tsr-unsaved-dialog {
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 1.25rem 1.35rem;
+      max-width: 26rem;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15);
+    }
+    .tsr-unsaved-dialog::backdrop {
+      background: rgba(15, 23, 42, 0.35);
+    }
+    .tsr-unsaved-dialog p {
+      margin: 0 0 1rem;
+      line-height: 1.45;
+    }
+    .tsr-unsaved-dialog-actions {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
   </style>
 </head>
 <body>
   <header>
-    <a href="/" title="Dashboard">Home</a>
+    <a href="/" class="brand" title="Dashboard">{{ APP_NAME }}</a>
     <a href="/upload" title="Carica file">Carica</a>
     <span style="opacity:.45;">|</span>
     <a href="/browse/shopify_orders" title="Ordini Shopify">SH</a>
@@ -157,16 +345,66 @@
     <a href="/browse/tiktok_order_details" title="Ordini TikTok">Ord. TT</a>
     <a href="/browse/tiktok_payments" title="Pagamenti TikTok">Pag. TT</a>
     <a href="/browse/shopify_payments" title="Payout Shopify Payments">Pag. SH</a>
+    <a href="/browse/shopify_payout_transactions" title="Righe payout / ordini">Righe SH</a>
+    <span style="opacity:.45;">|</span>
+    <a href="/browse/klarna_orders?suggested=1" title="Ordini Klarna da confermare">Kl. ord.</a>
+    <a href="/browse/klarna_settlements" title="Payout Klarna">Klarna</a>
     <span style="opacity:.45;">|</span>
     <a href="/browse/reconciliation_orders" title="Riconciliazione">Riconc.</a>
     <a href="/browse/reconciliation_detail" title="Dettaglio riconciliazione e banca">Dett.</a>
     <span style="opacity:.45;">|</span>
     <a href="/browse/bank_transactions" title="Estratto conto">Banca</a>
-    <a href="/browse/receipts" title="Ricevute REGIVA">Ricevute</a>
+    <a href="/browse/paypal_transactions" title="Estratto conto PayPal">PayPal</a>
+    <a href="/browse/credit_card_transactions" title="Movimenti carta di credito">Carta</a>
+    <span style="opacity:.45;">|</span>
+    <a href="/receipts" title="Genera ricevute REGIVA PDF">Ricevute</a>
+    <a href="/shipping" title="Etichette di spedizione GLS">Spedizioni</a>
+    <a href="/note-pn" title="Prime note contabilità">Note PN</a>
+    <a href="/attivita" title="Kanban attività e reminder">Attività</a>
+    <form class="work-year-form" method="post" action="/set-work-year" title="Anno di lavoro: filtra liste, sync API e ricevute">
+      <label for="hdr_work_year">Anno</label>
+      <input
+        id="hdr_work_year"
+        type="number"
+        name="year"
+        value="{{ work_year_str }}"
+        min="1990"
+        max="2100"
+        placeholder="tutti"
+      />
+      <input type="hidden" name="next_url" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+      <button type="submit">OK</button>
+      {% if work_year_filter_active %}
+      <span class="work-year-badge">{{ work_year }} attivo</span>
+      {% endif %}
+    </form>
+    {% if work_year_filter_active %}
+    <form class="work-year-form" method="post" action="/set-work-year" style="margin-left:0;">
+      <input type="hidden" name="year" value="" />
+      <input type="hidden" name="next_url" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+      <button type="submit" title="Rimuovi filtro anno">×</button>
+    </form>
+    {% endif %}
   </header>
+  {% if work_year_filter_active %}
+  <div class="work-year-banner">
+    Filtro anno <strong>{{ work_year }}</strong>
+    ({{ work_year_from_date }} – {{ work_year_to_date }}) su browse, banca, PayPal, sync e ricevute.
+    <a href="?nocookie=1">Mostra tutti gli anni su questa pagina</a>
+    · il <a href="/upload">caricamento file</a> non è filtrato.
+  </div>
+  {% endif %}
   <main>
     {% block content %}{% endblock %}
   </main>
+  <dialog id="tsr-unsaved-dialog" class="tsr-unsaved-dialog" aria-labelledby="tsr-unsaved-title">
+    <p id="tsr-unsaved-title"><strong>Modifiche non salvate</strong><br />Vuoi salvare prima di uscire da questa pagina?</p>
+    <div class="tsr-unsaved-dialog-actions">
+      <button type="button" id="tsr-unsaved-save" class="bank-btn-soft">Salva</button>
+      <button type="button" id="tsr-unsaved-discard" class="bank-link-soft">Esci senza salvare</button>
+      <button type="button" id="tsr-unsaved-cancel" class="bank-link-soft">Annulla</button>
+    </div>
+  </dialog>
   <div id="tsr-wait-overlay" class="tsr-wait-overlay" aria-hidden="true" aria-live="polite">
     <div class="tsr-wait-panel">
       <div class="tsr-hourglass" aria-hidden="true">⏳</div>
@@ -196,6 +434,105 @@
           });
         });
       });
+    })();
+
+    (function () {
+      var guardForms = document.querySelectorAll("form.js-unsaved-guard");
+      if (!guardForms.length) return;
+
+      var dialog = document.getElementById("tsr-unsaved-dialog");
+      var btnSave = document.getElementById("tsr-unsaved-save");
+      var btnDiscard = document.getElementById("tsr-unsaved-discard");
+      var btnCancel = document.getElementById("tsr-unsaved-cancel");
+      if (!dialog || !btnSave || !btnDiscard || !btnCancel) return;
+
+      var bypass = false;
+      var pending = null;
+
+      function isDirty() {
+        return !!document.querySelector("form.js-unsaved-guard.tsr-dirty");
+      }
+
+      function needsGuard() {
+        return isDirty() && !bypass;
+      }
+
+      function firstDirtyForm() {
+        return document.querySelector("form.js-unsaved-guard.tsr-dirty");
+      }
+
+      guardForms.forEach(function (form) {
+        function markDirty() {
+          form.classList.add("tsr-dirty");
+        }
+        form.addEventListener("input", markDirty);
+        form.addEventListener("change", markDirty);
+        form.addEventListener("submit", function () {
+          form.classList.remove("tsr-dirty");
+          bypass = true;
+        });
+      });
+
+      function openDialog(action) {
+        pending = action;
+        dialog.showModal();
+      }
+
+      function closeDialog() {
+        pending = null;
+        if (dialog.open) dialog.close();
+      }
+
+      btnCancel.addEventListener("click", closeDialog);
+
+      btnSave.addEventListener("click", function () {
+        var form = firstDirtyForm();
+        closeDialog();
+        if (form) form.requestSubmit();
+      });
+
+      btnDiscard.addEventListener("click", function () {
+        var action = pending;
+        bypass = true;
+        closeDialog();
+        guardForms.forEach(function (form) {
+          form.classList.remove("tsr-dirty");
+        });
+        if (!action) return;
+        if (action.type === "link") {
+          window.location.href = action.url;
+        } else if (action.type === "form") {
+          action.form.submit();
+        }
+      });
+
+      window.addEventListener("beforeunload", function (e) {
+        if (needsGuard()) {
+          e.preventDefault();
+          e.returnValue = "";
+        }
+      });
+
+      document.addEventListener("click", function (e) {
+        if (!needsGuard()) return;
+        var a = e.target.closest("a[href]");
+        if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
+        if (a.closest("#tsr-unsaved-dialog")) return;
+        var href = (a.getAttribute("href") || "").trim();
+        if (!href || href.charAt(0) === "#") return;
+        e.preventDefault();
+        e.stopPropagation();
+        openDialog({ type: "link", url: a.href });
+      }, true);
+
+      document.addEventListener("submit", function (e) {
+        if (!needsGuard()) return;
+        var form = e.target;
+        if (form && form.classList && form.classList.contains("js-unsaved-guard")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        openDialog({ type: "form", form: form });
+      }, true);
     })();
   </script>
 </body>

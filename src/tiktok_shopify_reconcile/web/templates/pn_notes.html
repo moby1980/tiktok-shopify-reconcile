@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block title %}Note PN · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<style>
+  .pn-notes-table { width: 100%; table-layout: auto; }
+  .pn-notes-table th.pn-notes-col,
+  .pn-notes-table td.pn-notes-col {
+    min-width: 22rem;
+    width: 40%;
+    vertical-align: top;
+  }
+  .pn-notes-table td { vertical-align: top; }
+  .pn-notes-cell-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.45;
+    font-size: 0.92rem;
+  }
+  .pn-notes-new-notes {
+    min-width: 20rem;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.55rem;
+    line-height: 1.45;
+    resize: vertical;
+    font-family: inherit;
+    font-size: 0.92rem;
+  }
+  .pn-notes-actions {
+    display: flex;
+    gap: 0.35rem;
+    align-items: flex-start;
+  }
+</style>
+<div class="card">
+  <h1>Note PN</h1>
+  <p class="muted">
+    Prime note da registrare in contabilità. Clicca la matita per modificare una riga.
+    <strong>Estratto</strong>: Banca, Carta o PayPal (dove cercare il movimento).
+  </p>
+
+  <div class="bank-toolbar" style="display:flex; flex-direction:column; gap:0.75rem; align-items:flex-start;">
+    <form method="get" action="/note-pn" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+      <input type="hidden" name="apply_filter" value="1" />
+      <label for="from_date">Da</label>
+      <input id="from_date" type="date" name="from_date" value="{{ from_date }}" class="bank-input-light" />
+      <label for="to_date">A</label>
+      <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
+      <label for="q">Ricerca</label>
+      <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:240px;" />
+      <label for="status">Stato</label>
+      <select id="status" name="status" class="bank-input-light">
+        <option value="open" {% if status_filter == 'open' %}selected{% endif %}>Da fare</option>
+        <option value="all" {% if status_filter == 'all' %}selected{% endif %}>Tutte</option>
+        <option value="done" {% if status_filter == 'done' %}selected{% endif %}>Risolte</option>
+      </select>
+      <button type="submit" class="bank-btn-soft">Filtra</button>
+      <a href="{{ pn_reset_url }}" class="bank-link-soft" title="Anno intero">Anno intero</a>
+    </form>
+
+    <form method="post" action="/note-pn/create" enctype="multipart/form-data" class="bank-toolbar" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0; padding:0.65rem; border:1px solid #e5e7eb; border-radius:8px; background:#fafafa;">
+      <strong style="font-size:0.85rem;">Nuova</strong>
+      <label for="new_date">Data</label>
+      <input id="new_date" type="date" name="note_date" required class="bank-input-light" value="{{ today_iso }}" />
+      <label for="new_amount">Importo €</label>
+      <input id="new_amount" type="text" name="amount" inputmode="decimal" class="bank-input-light" style="width:6rem;" />
+      <label for="new_source">Estratto</label>
+      <select id="new_source" name="statement_source" class="bank-input-light">
+        <option value="">—</option>
+        {% for code, label in statement_choices %}
+        <option value="{{ code }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+      <label for="new_reg_pn">Reg PN</label>
+      <input id="new_reg_pn" type="text" name="reg_pn" class="bank-input-light" style="width:7rem;" autocomplete="off" />
+      <label for="new_notes">Note</label>
+      <textarea id="new_notes" name="notes" rows="2" class="bank-input-light pn-notes-new-notes" placeholder="Descrizione (F24, cedolino, …)"></textarea>
+      <label for="new_file">File</label>
+      <input id="new_file" type="file" name="attachment" accept=".pdf,.PDF,image/*" />
+      <button type="submit" class="bank-btn-soft">Aggiungi</button>
+    </form>
+  </div>
+
+  {% if flash_ok %}<p class="ok">{{ flash_ok }}</p>{% endif %}
+  {% if flash_err %}<p class="err">{{ flash_err }}</p>{% endif %}
+
+  <p class="muted">
+    {{ rows|length }} righe{% if total_notes_count %} ({{ total_notes_count }} in archivio){% endif %}
+    {% if work_year_filter_active %}
+    · {% if pn_custom_filter %}Filtro personalizzato{% else %}Anno {{ work_year }}{% endif %}
+    ({{ from_date }} – {{ to_date }})
+    {% endif %}
+  </p>
+  {% if hidden_notes_count > 0 %}
+  <p class="muted" style="margin-top:0.35rem;">
+    {{ hidden_notes_count }} nota/e non visibili con il filtro corrente — prova <strong>Tutte</strong>,
+    amplia le date Da/A, o imposta l’anno in header (es. 2025 per note del 2025).
+  </p>
+  {% endif %}
+
+  <div style="overflow-x:auto;">
+    <table class="pn-notes-table">
+      <thead>
+        <tr>
+          <th style="width:40px;" title="Risolto">✓</th>
+          <th style="width:44px;"></th>
+          <th>Data</th>
+          <th>Importo €</th>
+          <th>Estratto</th>
+          <th>Reg PN</th>
+          <th class="pn-notes-col">Note</th>
+          <th>File</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in rows %}
+        <tr{% if row.resolved %} class="muted" style="opacity:0.75;"{% endif %}>
+          <td style="text-align:center;" title="{% if row.resolved %}Risolta{% else %}Da fare{% endif %}">
+            {% if row.resolved %}✓{% else %}·{% endif %}
+          </td>
+          <td>
+            <div class="pn-notes-actions">
+              <a href="/note-pn/{{ row.id }}?{{ filter_qs }}" class="icon-action-btn" title="Modifica">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9"/>
+                  <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                </svg>
+              </a>
+            </div>
+          </td>
+          <td>{{ row.note_date_it }}</td>
+          <td>{{ row.amount_display }}</td>
+          <td>{{ row.statement_label }}</td>
+          <td>{{ row.reg_pn }}</td>
+          <td class="pn-notes-col"><div class="pn-notes-cell-text">{{ row.notes }}</div></td>
+          <td>
+            {% if row.attachment_original_name %}
+            <a href="/note-pn/attachment/{{ row.id }}" target="_blank" rel="noopener">{{ row.attachment_original_name }}</a>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      {% if not rows %}
+        <tr><td colspan="8" class="muted">Nessuna nota nel filtro corrente.</td></tr>
+      {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -21,5 +21,6 @@ SHOPIFY_ENRICHMENT_COLUMNS: tuple[str, ...] = (
     "shipping_zip",
     "shipping_province",
     "shipping_country",
+    "shipping_phone",
     "customer_note",
 )

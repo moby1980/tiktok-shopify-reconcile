@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Klarna · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Klarna — settlement (payout)</h1>
+  <p class="muted">
+    Export CSV dal Merchant Portal Klarna. Ogni riga è un bonifico verso la banca
+    (<code>total_settlement_amount</code> = vendite − fee). Gli ordini sono in
+    <a href="/browse/klarna_orders">klarna_orders</a>.
+  </p>
+  <div class="bank-toolbar" style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+    <form method="get" action="/browse/klarna_settlements" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+      <input type="hidden" name="page" value="1" />
+      <input type="hidden" name="page_size" value="{{ page_size }}" />
+      <label for="q">Ricerca</label>
+      <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:280px;" />
+      <button type="submit" class="bank-btn-soft">Cerca</button>
+    </form>
+    <a href="/upload" class="bank-link-soft">Carica CSV</a>
+    <form method="post" action="/klarna/run-match" class="js-wait-form" data-wait-message="Riconciliazione Klarna…" style="margin:0;">
+      <input type="hidden" name="next_url" value="{{ klarna_return_url }}" />
+      <button type="submit" class="bank-btn-soft">Riconcilia Klarna</button>
+    </form>
+    <a href="/browse/klarna_orders?suggested=1" class="bank-link-soft">Da confermare</a>
+    <a href="/browse/bank_transactions" class="bank-link-soft">Banca</a>
+  </div>
+  {% if klarna_match_msg %}
+  <p class="ok">{{ klarna_match_msg }}</p>
+  {% endif %}
+  {% if klarna_match_err %}
+  <p class="err">{{ klarna_match_err }}</p>
+  {% endif %}
+  <p class="muted">Pagina {{ page }}, {{ page_size }} righe.{% if work_year_filter_active %} Anno {{ work_year }}.{% endif %}</p>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>Payout</th>
+          <th>Rif. pagamento</th>
+          <th>Merchant</th>
+          <th>Vendite</th>
+          <th>Fee</th>
+          <th>Netto banca</th>
+          <th>Ordini</th>
+          <th>SH collegati</th>
+          <th>Da confermare</th>
+          <th>Banca</th>
+          <th>Ordini Shopify</th>
+          <th>Rif. riconc.</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td>{{ row.payout_date_it or row.payout_date }}</td>
+          <td><code>{{ row.payment_reference }}</code></td>
+          <td>{{ row.merchant_id or "" }}</td>
+          <td>{{ row.total_sale_amount }}</td>
+          <td>{{ row.total_fee_amount }}</td>
+          <td><strong>{{ row.total_settlement_amount }}</strong></td>
+          <td>{{ row.n_orders }}</td>
+          <td>{{ row.n_shopify_linked }}</td>
+          <td>{% if row.n_shopify_suggested %}<a href="/browse/klarna_orders?suggested=1" class="err" style="font-weight:600;">{{ row.n_shopify_suggested }}</a>{% else %}0{% endif %}</td>
+          <td>
+            {% if row.bank_link %}
+            <a href="{{ row.bank_link }}" title="Bonifico Klarna in banca (rif. {{ row.payment_reference }})">{{ row.bank_label or row.bank_transaction_id }}</a>
+            {% else %}—{% endif %}
+          </td>
+          <td>
+            {% if row.shopify_order_links %}
+              {% for oid, label in row.shopify_order_links %}
+                {% if oid %}<a href="/shopify/order/{{ oid }}">{{ label }}</a>{% else %}{{ label }}{% endif %}{% if not loop.last %} · {% endif %}
+              {% endfor %}
+            {% elif row.shopify_preview %}
+              <span class="{% if row.shopify_preview_pending %}err{% endif %}" title="{% if row.shopify_preview_pending %}Proposta da confermare in Kl. ord.{% endif %}">{{ row.shopify_preview }}</span>
+            {% else %}—{% endif %}
+          </td>
+          <td><input type="text" value="{{ row.reconcile_ref or '' }}" class="bank-input-light" style="min-width:12rem;" readonly /></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p style="margin-top:1rem;">
+    {% if has_prev %}<a href="/browse/klarna_settlements?page={{ page - 1 }}&amp;page_size={{ page_size }}&amp;q={{ q | urlencode }}">← Precedente</a>{% endif %}
+    {% if has_next %}<a href="/browse/klarna_settlements?page={{ page + 1 }}&amp;page_size={{ page_size }}&amp;q={{ q | urlencode }}">Successiva →</a>{% endif %}
+  </p>
+</div>
+{% endblock %}

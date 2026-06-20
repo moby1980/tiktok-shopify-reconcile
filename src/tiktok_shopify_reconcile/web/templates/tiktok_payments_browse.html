@@ -40,10 +40,14 @@
       <button type="submit" class="bank-btn-soft">Filtra</button>
     </form>
     {% if has_filters %}
-    <a href="/browse/tiktok_payments?page_size={{ page_size }}" class="bank-link-soft">Azzera filtri</a>
+    <a href="/browse/tiktok_payments?page_size={{ page_size }}&amp;nocookie=1" class="bank-link-soft">Azzera filtri</a>
     {% endif %}
     <a href="/browse/tiktok_order_details" class="bank-link-soft">Ordini TT</a>
+    <a href="/upload" class="bank-link-soft">Carica TikTok</a>
   </div>
+  {% if work_year %}
+  <p class="muted">Anno globale dalla home: <strong>{{ work_year }}</strong> — i pagamenti TT nel DB sono nel 2025; se la lista è vuota imposta anno <strong>2025</strong> o <em>Azzera filtri</em>.</p>
+  {% endif %}
   <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
   <div style="overflow-x:auto;">
     <table>

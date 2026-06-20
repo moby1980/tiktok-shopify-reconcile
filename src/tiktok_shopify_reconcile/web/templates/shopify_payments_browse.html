@@ -4,8 +4,9 @@
 <div class="card">
   <h1>Payout Shopify Payments</h1>
   <p class="muted">
-    Bonifici da Shopify Payments verso la banca. Import via API: duplicati saltati per <code>shopify_payout_id</code>.
-    Riconciliazione banca: <code>recon_payout_date</code> + <code>recon_payout_amount</code> → riferimento <code>SP:…</code>.
+    Bonifici da Shopify Payments verso la banca. Dopo il sync, la colonna <code>order_names</code> elenca gli ordini (#…) nel payout.
+    Per abbinare gli incassi sul conto usa <strong>Riconcilia banca</strong> (stesso pulsante di Dashboard / Banca; imposta <code>reconcile_ref</code> tipo <code>SP:…</code>).
+    Dettaglio completo (con <code>source_order_transaction_id</code>): <a href="/browse/shopify_payout_transactions">Righe payout</a>.
   </p>
   {% if flash_spsync %}
   <p class="ok">{{ flash_spsync }}</p>
@@ -17,6 +18,10 @@
     <form method="post" action="/shopify/sync-payments" class="js-wait-form" data-wait-message="Scaricamento payout Shopify…" style="margin:0;">
       <input type="hidden" name="next_url" value="/browse/shopify_payments" />
       <button type="submit" class="bank-btn-soft">Scarica payout (API)</button>
+    </form>
+    <form method="post" action="/bank/run-match" class="js-wait-form" data-wait-message="Riconciliazione banca in corso…" style="margin:0;">
+      <input type="hidden" name="next_url" value="/browse/shopify_payments" />
+      <button type="submit" class="bank-btn-soft">Riconcilia banca</button>
     </form>
     <form
       method="get"
@@ -52,7 +57,7 @@
   <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
   <div style="overflow-x:auto;">
     <table>
-      <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+      <thead><tr>{% for c in columns %}<th>{{ column_labels.get(c, c) if column_labels is defined else c }}</th>{% endfor %}</tr></thead>
       <tbody>
         {% for row in rows %}
         <tr>{% for cell in row %}<td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>

@@ -72,6 +72,99 @@ query ReceiptProbe($id: ID!) {
 """
 
 
+BALANCE_TRANSACTION_FIELDS = """
+  id
+  type
+  transactionDate
+  sourceType
+  sourceId
+  sourceOrderTransactionId
+  adjustmentReason
+  amount { amount currencyCode }
+  fee { amount currencyCode }
+  net { amount currencyCode }
+  associatedOrder {
+    id
+    name
+  }
+  associatedPayout {
+    id
+  }
+"""
+
+PAYOUTS_SYNC_QUERY = """
+query ShopifyPayoutsSync($first: Int!, $after: String, $query: String) {
+  shopifyPaymentsAccount {
+    payouts(first: $first, after: $after, sortKey: ISSUED_AT, query: $query) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        id
+        legacyResourceId
+        issuedAt
+        status
+        transactionType
+        net { amount currencyCode }
+        gross { amount currencyCode }
+      }
+    }
+  }
+}
+"""
+
+BALANCE_TRANSACTIONS_SYNC_QUERY = f"""
+query ShopifyBalanceTxSync($first: Int!, $after: String, $query: String) {{
+  shopifyPaymentsAccount {{
+    balanceTransactions(first: $first, after: $after, sortKey: PROCESSED_AT, query: $query) {{
+      pageInfo {{
+        hasNextPage
+        endCursor
+      }}
+      nodes {{
+        {BALANCE_TRANSACTION_FIELDS}
+      }}
+    }}
+  }}
+}}
+"""
+
+
+def legacy_from_gid(gid: object) -> str | None:
+    if gid is None:
+        return None
+    s = str(gid).strip()
+    if not s:
+        return None
+    tail = s.rsplit("/", 1)[-1]
+    return tail if tail.isdigit() else None
+
+
+def payout_gid(payout_id: int | str) -> str:
+    return f"gid://shopify/ShopifyPaymentsPayout/{int(payout_id)}"
+
+
+def probe_payout_balance_transactions(
+    creds: ShopifyCredentials,
+    payout_id: int | str,
+    *,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """GraphQL Admin: righe balance transaction per un payout (``payments_transfer_id``)."""
+    search_q = f"payments_transfer_id:{int(payout_id)}"
+    data = admin_graphql(
+        creds,
+        BALANCE_TRANSACTIONS_SYNC_QUERY,
+        {"first": limit, "after": None, "query": search_q},
+        timeout=60.0,
+    )
+    account = (data.get("data") or {}).get("shopifyPaymentsAccount")
+    if not account:
+        return []
+    return (account.get("balanceTransactions") or {}).get("nodes") or []
+
+
 @dataclass
 class ShopifyCredentials:
     shop: str
@@ -172,3 +265,35 @@ def probe_connection(creds: ShopifyCredentials) -> dict[str, Any]:
     """Query minima per verificare token e shop."""
     q = "{ shop { name myshopifyDomain } }"
     return admin_graphql(creds, q)
+
+
+def admin_rest(
+    creds: ShopifyCredentials,
+    path: str,
+    *,
+    method: str = "GET",
+    body: dict[str, Any] | None = None,
+    timeout: float = 30.0,
+) -> dict[str, Any]:
+    """Chiamata REST Admin (es. fulfillments quando mancano scope GraphQL FO)."""
+    path = path.lstrip("/")
+    url = f"https://{creds.shop}/admin/api/{SHOPIFY_API_VERSION}/{path}"
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = Request(
+        url,
+        data=data,
+        method=method,
+        headers={
+            "Content-Type": "application/json",
+            "X-Shopify-Access-Token": creds.access_token,
+        },
+    )
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw.strip() else {}
+    except HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Shopify REST HTTP {e.code}: {err_body[:500]}") from e
+    except URLError as e:
+        raise RuntimeError(f"Connessione Shopify fallita: {e}") from e

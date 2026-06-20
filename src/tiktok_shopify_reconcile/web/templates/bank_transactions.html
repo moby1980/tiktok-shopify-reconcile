@@ -1,26 +1,59 @@
 {% extends "base.html" %}
-{% block title %}Banca · TikTok–Shopify{% endblock %}
+{% block title %}Banca · {{ APP_NAME }}{% endblock %}
 {% block content %}
 <div class="card">
   <h1>bank_transactions</h1>
-  <div class="bank-toolbar">
-    <form method="get" action="/browse/bank_transactions" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
-      <input type="hidden" name="page" value="1" />
-      <input type="hidden" name="page_size" value="{{ page_size }}" />
-      <label for="q">Ricerca</label>
-      <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:520px;" />
-      <button type="submit" class="bank-btn-soft">Cerca</button>
-    </form>
-    <a href="/bank/print?q={{ q | urlencode }}" target="_blank" class="bank-link-soft">Stampa PDF</a>
-    <button type="submit" form="bank-refs-form" class="bank-btn-soft">Salva</button>
+  <div class="bank-toolbar" style="display:flex; flex-direction:column; gap:0.5rem; align-items:flex-start;">
+    <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+      <form method="get" action="/browse/bank_transactions" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+        <input type="hidden" name="page" value="1" />
+        <input type="hidden" name="page_size" value="{{ page_size }}" />
+        <input type="hidden" name="apply_filter" value="1" />
+        <label for="from_date">Da</label>
+        <input id="from_date" type="date" name="from_date" value="{{ from_date }}" class="bank-input-light" />
+        <label for="to_date">A</label>
+        <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
+        <label for="q">Ricerca</label>
+        <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:360px;" />
+        <button type="submit" class="bank-btn-soft">Filtra</button>
+        <a href="{{ bank_reset_url }}" class="bank-link-soft" title="Ripristina 01/01–31/12 dell'anno in header">Anno intero</a>
+      </form>
+    </div>
+    <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+      <a href="/bank/print?q={{ q | urlencode }}{% if bank_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}" target="_blank" class="bank-link-soft">Stampa PDF</a>
+      <form method="post" action="/bank/run-match" class="js-wait-form" data-wait-message="Riconciliazione banca in corso…" style="margin:0;">
+        <input type="hidden" name="next_url" value="{{ bank_return_url }}" />
+        <button type="submit" class="bank-btn-soft">Riconcilia banca</button>
+      </form>
+      <button type="submit" form="bank-refs-form" class="bank-btn-soft">Salva reg PN</button>
+    </div>
   </div>
+  {% if bank_match_msg %}
+  <p class="ok">{{ bank_match_msg }}</p>
+  {% endif %}
+  {% if bank_match_err %}
+  <p class="err">Errore riconciliazione TikTok/Banca: {{ bank_match_err }}</p>
+  {% endif %}
 
-  <form id="bank-refs-form" method="post" action="/bank/update-refs-bulk">
+  <form id="bank-refs-form" method="post" action="/bank/update-refs-bulk" class="js-wait-form js-unsaved-guard" data-wait-message="Salvataggio reg PN…">
     <input type="hidden" name="page" value="{{ page }}" />
     <input type="hidden" name="page_size" value="{{ page_size }}" />
-    <input type="hidden" name="q" value="{{ q }}" />
+        <input type="hidden" name="q" value="{{ q }}" />
+        {% if bank_id %}<input type="hidden" name="bank_id" value="{{ bank_id }}" />{% endif %}
+        {% if bank_custom_filter %}<input type="hidden" name="apply_filter" value="1" />{% endif %}
+    {% if from_date %}<input type="hidden" name="from_date" value="{{ from_date }}" />{% endif %}
+    {% if to_date %}<input type="hidden" name="to_date" value="{{ to_date }}" />{% endif %}
 
-    <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
+    <p class="muted">
+      Pagina {{ page }}, {{ page_size }} righe.
+      {% if bank_id %}<strong>Movimento banca #{{ bank_id }}</strong> (da Klarna / riconciliazione).
+      {% if rows and rows[0].reconcile_ref %} Rif. <code>{{ rows[0].reconcile_ref }}</code>.{% endif %}{% endif %}
+      Ordine cronologico per data contabile (gennaio → dicembre).
+      {% if work_year_filter_active %}
+      {% if bank_custom_filter %}Filtro personalizzato attivo{% else %}Anno intero <strong>{{ work_year }}</strong>{% endif %}
+      ({{ from_date }} – {{ to_date }}). Cambio anno in header → riparte da 01/01–31/12.
+      {% endif %}
+    </p>
     <div style="overflow-x:auto;">
       <table>
         <thead>
@@ -33,9 +66,7 @@
             <th>debit</th>
             <th>credit</th>
             <th>ordini_shopify</th>
-            <th>payment_id_tt</th>
-            <th>fee_tt</th>
-            <th>riferimento_riconciliazione</th>
+            <th>reg PN</th>
           </tr>
         </thead>
         <tbody>
@@ -51,18 +82,24 @@
             <td>
               {% if row.shopify_order_links %}
                 {% for oid, label in row.shopify_order_links %}
-                <a href="/shopify/order/{{ oid }}">{{ label }}</a>{% if not loop.last %} · {% endif %}
+                {% if oid %}
+                <a href="/shopify/order/{{ oid }}">{{ label }}</a>{% else %}{{ label }}{% endif %}{% if not loop.last %} · {% endif %}
                 {% endfor %}
               {% else %}
                 {{ row.shopify_order_labels if row.shopify_order_labels else "" }}
               {% endif %}
+              {% if row.shopify_payout_ids and not row.shopify_order_links %}
+              <span class="muted"> (payout {{ row.shopify_payout_ids }})</span>
+              {% endif %}
             </td>
-            <td>{{ row.tiktok_payment_ids if row.tiktok_payment_ids else "" }}</td>
-            <td>{{ row.tiktok_fee_amount if row.tiktok_fee_amount is not none else "" }}</td>
             <td class="bank-ref-col">
-              <input type="text" name="ref_{{ row.id }}" value="{{ row.reconcile_ref }}" class="bank-input-light" autocomplete="off" />
+              <input type="text" name="regiva_{{ row.id }}" value="{{ row.reg_iva }}" class="bank-input-light" autocomplete="off" />
             </td>
           </tr>
+        {% else %}
+        <tr>
+          <td colspan="9" class="muted">Nessuna transazione nel filtro corrente (controlla le date Da/A).</td>
+        </tr>
         {% endfor %}
         </tbody>
       </table>
@@ -70,8 +107,8 @@
   </form>
 
   <div class="pager">
-    {% if has_prev %}<a href="/browse/bank_transactions?page={{ page - 1 }}&page_size={{ page_size }}&q={{ q | urlencode }}">← Precedente</a>{% endif %}
-    {% if has_next %}<a href="/browse/bank_transactions?page={{ page + 1 }}&page_size={{ page_size }}&q={{ q | urlencode }}">Successiva →</a>{% endif %}
+    {% if has_prev %}<a href="/browse/bank_transactions?page={{ page - 1 }}&amp;page_size={{ page_size }}{% if bank_id %}&amp;bank_id={{ bank_id }}{% else %}&amp;q={{ q | urlencode }}{% endif %}{% if bank_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}">← Precedente</a>{% endif %}
+    {% if has_next %}<a href="/browse/bank_transactions?page={{ page + 1 }}&amp;page_size={{ page_size }}{% if bank_id %}&amp;bank_id={{ bank_id }}{% else %}&amp;q={{ q | urlencode }}{% endif %}{% if bank_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}">Successiva →</a>{% endif %}
   </div>
 </div>
 {% endblock %}

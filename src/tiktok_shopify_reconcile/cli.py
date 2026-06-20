@@ -5,8 +5,18 @@ from pathlib import Path
 
 import pandas as pd
 
-from tiktok_shopify_reconcile.bank_import import import_bank_pdf
+from tiktok_shopify_reconcile.bank_import import import_bank_pdf, reclassify_bank_db
 from tiktok_shopify_reconcile.bank_match import run_bank_payment_match
+from tiktok_shopify_reconcile.paypal_api import credentials_from_env as paypal_credentials_from_env
+from tiktok_shopify_reconcile.paypal_api import probe_connection as paypal_probe_connection
+from tiktok_shopify_reconcile.paypal_import import (
+    MAX_HISTORY_YEARS,
+    resolve_since_date,
+    run_paypal_statement_sync,
+)
+from tiktok_shopify_reconcile.paypal_match import run_paypal_order_match
+from tiktok_shopify_reconcile.klarna_import import import_klarna_settlements_csv
+from tiktok_shopify_reconcile.klarna_match import run_klarna_match
 from tiktok_shopify_reconcile.pipeline import (
     clear_shopify_data,
     clear_tiktok_payments_data,
@@ -14,10 +24,20 @@ from tiktok_shopify_reconcile.pipeline import (
     run_import,
 )
 from tiktok_shopify_reconcile.receipts import create_receipt_for_shopify_order
+from tiktok_shopify_reconcile.shopify_api import (
+    credentials_from_env,
+    probe_connection,
+    probe_order_for_receipt,
+)
+from tiktok_shopify_reconcile.shopify_bonifica import run_shopify_api_sync
+from tiktok_shopify_reconcile.shopify_payments import run_shopify_payments_sync
 from tiktok_shopify_reconcile.shopify_export_orders import merge_labeled_vc_vs_exports
 
 
 def main() -> None:
+    from tiktok_shopify_reconcile.shopify_api import load_env_file
+
+    load_env_file()
     p = argparse.ArgumentParser(description="Import Shopify + TikTok exports into SQLite.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -124,6 +144,17 @@ def main() -> None:
         help="Etichetta periodo es. 2025-04 (default: dal nome file)",
     )
 
+    brc = sub.add_parser(
+        "reclassify-bank",
+        help="Ricalcola addebiti/accrediti da descrizione (dopo fix parser o senza re-import)",
+    )
+    brc.add_argument(
+        "--db",
+        type=Path,
+        default=Path("data") / "reconcile.db",
+        help="SQLite database path",
+    )
+
     mk = sub.add_parser("match-bank", help="Abbina payment TikTok principale a movimenti in entrata")
     mk.add_argument(
         "--db",
@@ -188,6 +219,165 @@ def main() -> None:
         help="Conferma (obbligatorio: evita cancellazioni accidentali)",
     )
 
+    sp = sub.add_parser(
+        "shopify-probe",
+        help="Test connessione Admin API e campi ordine (richiede SHOPIFY_SHOP + SHOPIFY_ACCESS_TOKEN)",
+    )
+    sp.add_argument(
+        "--shop",
+        default=None,
+        help="Dominio shop (default: env SHOPIFY_SHOP)",
+    )
+    sp.add_argument(
+        "--token",
+        default=None,
+        help="Admin API token (default: env SHOPIFY_ACCESS_TOKEN)",
+    )
+    sp.add_argument(
+        "--order-id",
+        type=int,
+        default=None,
+        help="ID numerico ordine Shopify da interrogare (opzionale)",
+    )
+    sp.add_argument(
+        "--payout-id",
+        type=int,
+        default=None,
+        help="ID numerico payout Shopify Payments: prova GraphQL balanceTransactions",
+    )
+
+    bn = sub.add_parser(
+        "shopify-bonifica",
+        help="Aggiorna shopify_orders da Admin API (tutti gli ordini da --since, paginato)",
+    )
+    bn.add_argument(
+        "--db",
+        type=Path,
+        default=Path("data") / "reconcile.db",
+        help="SQLite database path",
+    )
+    bn.add_argument(
+        "--since",
+        default="2026-01-01",
+        help="Filtro created_at (YYYY-MM-DD), default 2026-01-01",
+    )
+    bn.add_argument(
+        "--shop",
+        default=None,
+        help="Dominio shop (default: env SHOPIFY_SHOP)",
+    )
+    bn.add_argument(
+        "--token",
+        default=None,
+        help="Admin API token (default: env SHOPIFY_ACCESS_TOKEN)",
+    )
+    bn.add_argument(
+        "--store",
+        default=None,
+        help="Etichetta export_source (es. VC, VS) da salvare sulle righe aggiornate",
+    )
+    bn.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Conta ordini API e match DB senza scrivere",
+    )
+
+    spay = sub.add_parser(
+        "shopify-sync-payments",
+        help="Importa payout + righe balance tx da GraphQL Admin (sourceOrderTransactionId)",
+    )
+    spay.add_argument(
+        "--db",
+        type=Path,
+        default=Path("data") / "reconcile.db",
+        help="SQLite database path",
+    )
+    spay.add_argument(
+        "--since",
+        default="2026-01-01",
+        help="Filtro issued_at (YYYY-MM-DD), default 2026-01-01",
+    )
+    spay.add_argument(
+        "--shop",
+        default=None,
+        help="Dominio shop (default: env SHOPIFY_SHOP)",
+    )
+    spay.add_argument(
+        "--token",
+        default=None,
+        help="Admin API token (default: env SHOPIFY_ACCESS_TOKEN)",
+    )
+    spay.add_argument(
+        "--store",
+        default=None,
+        help="Etichetta export_source (es. VC, VS)",
+    )
+    spay.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Conta payout API senza scrivere",
+    )
+
+    pp = sub.add_parser(
+        "paypal-sync-statement",
+        help="Importa estratto conto PayPal (Transaction Search API)",
+    )
+    pp.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
+    pp.add_argument(
+        "--since",
+        default=None,
+        help="Data inizio YYYY-MM-DD (es. 2024-01-01). Ignorato se usi --years.",
+    )
+    pp.add_argument(
+        "--years",
+        type=int,
+        default=None,
+        metavar="N",
+        help=f"Scarica ultimi N anni (max {MAX_HISTORY_YEARS}, limite API PayPal). Es. --years 3",
+    )
+    pp.add_argument(
+        "--mode",
+        default=None,
+        choices=("sandbox", "live"),
+        help="Override PAYPAL_MODE da .env",
+    )
+    pp.add_argument("--dry-run", action="store_true")
+
+    pprobe = sub.add_parser("paypal-probe", help="Verifica credenziali PayPal API")
+    pprobe.add_argument(
+        "--mode",
+        default=None,
+        choices=("sandbox", "live"),
+        help="Override PAYPAL_MODE",
+    )
+    pprobe.add_argument(
+        "--refresh-token",
+        action="store_true",
+        help="Richiede un nuovo token OAuth (dopo aver abilitato Transaction Search)",
+    )
+
+    pm = sub.add_parser(
+        "match-paypal",
+        help="Abbina ordini Shopify (PayPal) a righe credit estratto PayPal",
+    )
+    pm.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
+    pm.add_argument("--tol", type=float, default=0.02)
+    pm.add_argument("--max-gap", type=float, default=None)
+
+    kimp = sub.add_parser(
+        "import-klarna",
+        help="Import settlement Klarna (CSV export merchant portal)",
+    )
+    kimp.add_argument("--csv", type=Path, required=True)
+    kimp.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
+
+    km = sub.add_parser(
+        "match-klarna",
+        help="Collega ordini Klarna a Shopify e payout Klarna a incassi banca",
+    )
+    km.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
+    km.add_argument("--tol", type=float, default=0.02)
+
     args = p.parse_args()
     if args.cmd == "import":
         if not args.shopify and args.tiktok is None:
@@ -207,7 +397,8 @@ def main() -> None:
         print(f"OK: {res.db_path.resolve()}")
         print(
             f"Shopify ordini: inseriti {res.shopify.inserted}, "
-            f"già presenti (saltati) {res.shopify.skipped}"
+            f"già presenti (saltati) {res.shopify.skipped}, "
+            f"anagrafica aggiornata su ordini esistenti {res.shopify_enriched}"
         )
         print(
             f"Shopify righe articolo: inseriti {res.shopify_lines.inserted}, "
@@ -235,9 +426,9 @@ def main() -> None:
     elif args.cmd == "report":
         print(reconciliation_summary(args.db).to_string(index=False))
     elif args.cmd == "list-sheets":
-        xls = pd.ExcelFile(args.tiktok)
-        for name in xls.sheet_names:
-            print(name)
+        with pd.ExcelFile(args.tiktok) as xls:
+            for name in xls.sheet_names:
+                print(name)
     elif args.cmd == "clear-tiktok-payments":
         if not args.yes:
             print(
@@ -254,8 +445,12 @@ def main() -> None:
             statement_period=args.period,
         )
         print(
-            f"Estratto: movimenti letti {r.movements_seen}, inseriti {r.inserted}, già presenti {r.skipped}"
+            f"Estratto: movimenti letti {r.movements_seen}, inseriti {r.inserted}, "
+            f"già presenti {r.skipped}, ricalcolate {r.reclassified}"
         )
+    elif args.cmd == "reclassify-bank":
+        n = reclassify_bank_db(args.db)
+        print(f"OK: aggiornate {n} righe bank_transactions (debit/credit)")
     elif args.cmd == "match-bank":
         s = run_bank_payment_match(
             args.db,
@@ -264,23 +459,28 @@ def main() -> None:
         )
         print(
             f"Incassi banca con riferimento impostato: {s.matched} "
-            f"(di cui solo TikTok data+importo, senza SH: {s.matched_tt_payment_only}), "
+            f"(TikTok senza SH: {s.matched_tt_payment_only}, "
+            f"Shopify payout: {s.matched_shopify_payout}), "
             f"ambigui (più candidati): {s.ambiguous}, "
-            f"incassi senza abbinamento TikTok (data+importo): {s.skipped_no_tiktok_payment}, "
+            f"incassi senza abbinamento: {s.skipped_no_tiktok_payment}, "
             f"movimenti in entrata valutati: {s.updated_rows}"
         )
         print(
-            f"Diagnostica: tiktok_payments nel DB: {s.tiktok_payments_total}, "
-            f"righe con data+importo pagamento (indice match banca): {s.tiktok_payments_date_amount}; "
-            f"di queste con anche tiktok_order_id diretto su tiktok_payments: {s.tiktok_payments_with_order_id}. "
-            f"Giorni con incasso banca: {s.bank_credit_calendar_days}, "
-            f"giorni con almeno un pagamento TikTok (data+importo): {s.tiktok_payment_calendar_days}, "
-            f"intersezione calendario: {s.calendar_day_overlap}."
+            f"Diagnostica TikTok: {s.tiktok_payments_total} righe, "
+            f"{s.tiktok_payments_date_amount} con data+importo; "
+            f"Shopify payout: {s.shopify_payments_total} righe, "
+            f"{s.shopify_payments_date_amount} con data+importo."
+        )
+        print(
+            f"Calendario: giorni incasso banca {s.bank_credit_calendar_days}, "
+            f"giorni pagamento TikTok {s.tiktok_payment_calendar_days}, "
+            f"intersezione {s.calendar_day_overlap}."
         )
         print(
             "Motivi mancato abbinamento su incassi: "
-            f"riga banca senza data/importo validi: {s.skipped_invalid_bank_row}; "
-            f"nessun pagamento TikTok con stessa data contabile e importo compatibile: {s.skipped_no_tt_same_day_amount}."
+            f"riga banca non valida: {s.skipped_invalid_bank_row}; "
+            f"nessun TikTok né Shopify payout (stessa data+importo): "
+            f"{s.skipped_no_shopify_payout_same_day_amount}."
         )
         if s.tiktok_payments_date_amount == 0 and s.tiktok_payments_total > 0:
             print(
@@ -322,6 +522,153 @@ def main() -> None:
             raise SystemExit(2)
         n_li, n_ord = clear_shopify_data(args.db)
         print(f"OK: eliminate {n_li} righe articolo, {n_ord} ordini Shopify in {args.db.resolve()}")
+    elif args.cmd == "shopify-bonifica":
+        import os
+
+        if args.shop:
+            os.environ["SHOPIFY_SHOP"] = args.shop
+        if args.token:
+            os.environ["SHOPIFY_ACCESS_TOKEN"] = args.token
+        creds = credentials_from_env()
+        summary = run_shopify_api_sync(
+            args.db,
+            creds,
+            since_date=args.since,
+            dry_run=bool(args.dry_run),
+            export_source=args.store,
+        )
+        mode = " (dry-run)" if summary.dry_run else ""
+        print(
+            f"Sync Shopify API{mode}: letti {summary.fetched}, "
+            f"nuovi ordini {summary.orders_inserted}, "
+            f"già in DB (saltati) {summary.orders_skipped}, "
+            f"anagrafica aggiornata {summary.orders_enriched}, "
+            f"righe articolo +{summary.lines_inserted} (saltate {summary.lines_skipped})"
+        )
+    elif args.cmd == "shopify-sync-payments":
+        import os
+
+        if args.shop:
+            os.environ["SHOPIFY_SHOP"] = args.shop
+        if args.token:
+            os.environ["SHOPIFY_ACCESS_TOKEN"] = args.token
+        creds = credentials_from_env()
+        summary = run_shopify_payments_sync(
+            args.db,
+            creds,
+            since_date=args.since,
+            dry_run=bool(args.dry_run),
+            export_source=args.store,
+        )
+        mode = " (dry-run)" if summary.dry_run else ""
+        print(
+            f"Sync payout Shopify{mode}: letti {summary.fetched}, "
+            f"inseriti {summary.inserted}, aggiornati {summary.updated}, "
+            f"invariati {summary.skipped}; "
+            f"righe balance tx {summary.lines_fetched} "
+            f"(+{summary.lines_inserted} nuove, {summary.lines_updated} agg., "
+            f"{summary.lines_skipped} invar.)"
+        )
+    elif args.cmd == "paypal-sync-statement":
+        import os
+
+        if args.mode:
+            os.environ["PAYPAL_MODE"] = args.mode
+        creds = paypal_credentials_from_env()
+        since = resolve_since_date(since=args.since, years=args.years)
+        summary = run_paypal_statement_sync(
+            args.db,
+            creds,
+            since_date=since,
+            dry_run=bool(args.dry_run),
+        )
+        if args.years:
+            print(f"Periodo: da {since} (ultimi {min(args.years, MAX_HISTORY_YEARS)} anni)")
+        mode = " (dry-run)" if summary.dry_run else ""
+        print(
+            f"Sync estratto PayPal{mode}: finestre {summary.windows}, "
+            f"letti {summary.fetched}, inseriti {summary.inserted}, "
+            f"aggiornati {summary.updated}, invariati {summary.skipped}"
+        )
+    elif args.cmd == "paypal-probe":
+        import os
+
+        if args.mode:
+            os.environ["PAYPAL_MODE"] = args.mode
+        creds = paypal_credentials_from_env()
+        cid = creds.client_id
+        cid_hint = f"{cid[:6]}…{cid[-4:]}" if len(cid) > 12 else "(corto)"
+        print(f"PayPal: mode={creds.mode}, endpoint={creds.api_base}, client_id={cid_hint}")
+        result = paypal_probe_connection(creds, refresh_token=bool(args.refresh_token))
+        if not result.oauth_ok:
+            print(f"ERRORE OAuth: {result.error}")
+            raise SystemExit(1)
+        print("OK: OAuth (Client ID + Secret validi)")
+        if result.scope:
+            print(f"Scope token: {result.scope}")
+        if not result.has_reporting_scope:
+            print(
+                "ATTENZIONE: il token non include lo scope Transaction Search. "
+                "Abilita «Transaction Search» nell'app REST e ripeti con --refresh-token."
+            )
+        if result.transaction_search_ok:
+            print(f"OK: Transaction Search API, transazioni oggi (campione): {result.total_items}")
+        else:
+            print(f"ERRORE Transaction Search: {result.error}")
+            raise SystemExit(1)
+    elif args.cmd == "match-paypal":
+        s = run_paypal_order_match(
+            args.db,
+            amount_tolerance=args.tol,
+            max_commission_gap=args.max_gap,
+        )
+        print(
+            f"PayPal: {s.matched} righe abbinate, {s.ambiguous} ambigue, "
+            f"{s.skipped_no_order_same_day_amount} senza ordine; "
+            f"pool ordini PayPal {s.paypal_orders_pool}, "
+            f"righe credit {s.paypal_credits_total}, "
+            f"match via invoice {s.matched_by_invoice}"
+        )
+    elif args.cmd == "import-klarna":
+        s = import_klarna_settlements_csv(args.db, args.csv)
+        print(
+            f"Klarna settlement: +{s.settlements_inserted} nuovi, "
+            f"aggiornati {s.settlements_updated}; "
+            f"ordini +{s.orders_inserted}, aggiornati {s.orders_updated}, "
+            f"saltati {s.orders_skipped} ({s.source_file})"
+        )
+    elif args.cmd == "match-klarna":
+        s = run_klarna_match(args.db, amount_tolerance=args.tol)
+        print(
+            f"Klarna: Shopify collegati {s.shopify_linked}, proposti {s.shopify_suggested}, "
+            f"senza match {s.shopify_unlinked}; "
+            f"banca {s.bank_matched}/{s.settlements_total} settlement, "
+            f"{s.bank_ambiguous} ambigui, {s.bank_unmatched_settlements} senza banca"
+        )
+    elif args.cmd == "shopify-probe":
+        import json
+        import os
+
+        from tiktok_shopify_reconcile.shopify_api import probe_payout_balance_transactions
+
+        if args.shop:
+            os.environ["SHOPIFY_SHOP"] = args.shop
+        if args.token:
+            os.environ["SHOPIFY_ACCESS_TOKEN"] = args.token
+        creds = credentials_from_env()
+        shop_info = probe_connection(creds)
+        shop_node = (shop_info.get("data") or {}).get("shop") or {}
+        print(f"OK: connesso a {shop_node.get('name')} ({shop_node.get('myshopifyDomain')})")
+        if args.order_id is not None:
+            order = probe_order_for_receipt(creds, args.order_id)
+            print(json.dumps(order, indent=2, ensure_ascii=False))
+        if args.payout_id is not None:
+            lines = probe_payout_balance_transactions(creds, args.payout_id, limit=50)
+            print(
+                f"GraphQL balanceTransactions (payments_transfer_id={args.payout_id}): "
+                f"{len(lines)} righe"
+            )
+            print(json.dumps(lines, indent=2, ensure_ascii=False))
     elif args.cmd == "label-shopify-exports":
         merged = merge_labeled_vc_vs_exports(
             args.vc,

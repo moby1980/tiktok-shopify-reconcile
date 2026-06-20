@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Righe payout Shopify{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Righe payout Shopify (balance transactions)</h1>
+  <p class="muted">
+    Dettaglio movimenti Shopify Payments (GraphQL Admin <code>balanceTransactions</code>):
+    ordine, <code>source_order_transaction_id</code>, importi e payout.
+  </p>
+  <div class="bank-toolbar">
+    <form
+      method="get"
+      action="/browse/shopify_payout_transactions"
+      style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;"
+    >
+      <input type="hidden" name="page" value="1" />
+      <label for="payout_id">Payout ID</label>
+      <input id="payout_id" type="text" name="payout_id" value="{{ payout_id }}" class="bank-input-light" style="min-width:9rem;" />
+      <label for="order_q">Ordine</label>
+      <input id="order_q" type="text" name="order_q" value="{{ order_q }}" placeholder="#2490…" class="bank-input-light" style="min-width:7rem;" />
+      <label for="from_date">Da</label>
+      <input id="from_date" type="date" name="from_date" value="{{ from_date }}" class="bank-input-light" />
+      <label for="to_date">A</label>
+      <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
+      <label for="page_size">Righe</label>
+      <input id="page_size" type="number" name="page_size" value="{{ page_size }}" min="10" max="200" step="10" class="bank-input-light" style="width:4.25rem;" />
+      <button type="submit" class="bank-btn-soft">Filtra</button>
+    </form>
+    {% if has_filters %}
+    <a href="/browse/shopify_payout_transactions?page_size={{ page_size }}&amp;nocookie=1" class="bank-link-soft">Azzera filtri</a>
+    {% elif work_year is not none %}
+    <span class="muted">Anno di lavoro {{ work_year }}</span>
+    {% endif %}
+    <a href="/browse/shopify_payments" class="bank-link-soft">Payout</a>
+  </div>
+  <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead><tr>{% for c in columns %}<th>{{ column_labels.get(c, c) if column_labels is defined else c }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>{% for cell in row %}<td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="pager">
+    {% if has_prev %}<a href="/browse/shopify_payout_transactions?page={{ page - 1 }}&amp;{{ tx_filter_qs }}">← Precedente</a>{% endif %}
+    {% if has_next %}<a href="/browse/shopify_payout_transactions?page={{ page + 1 }}&amp;{{ tx_filter_qs }}">Successiva →</a>{% endif %}
+  </div>
+</div>
+{% endblock %}
