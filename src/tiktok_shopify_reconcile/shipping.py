@@ -33,6 +33,7 @@ DEFAULT_PESO_VOLUME = 1.0
 FORM_FIELDS: tuple[str, ...] = (
     "recipient_name",
     "recipient_email",
+    "recipient_phone",
     "address",
     "city",
     "zip",
@@ -70,6 +71,7 @@ class ShippingRow:
     order_name: str | None
     recipient_name: str | None
     recipient_email: str | None
+    recipient_phone: str | None
     address: str | None
     city: str | None
     zip: str | None
@@ -360,16 +362,17 @@ def save_shipping(
             """
             INSERT INTO shipping (
               shopify_order_id, order_name, recipient_name, recipient_email,
-              address, city, zip, province, country, note,
+              recipient_phone, address, city, zip, province, country, note,
               colli, bda_ddt, peso_reale_kg, peso_volume, is_international,
               status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 shopify_order_id,
                 order_name or _s("order_name"),
                 _s("recipient_name"),
                 _s("recipient_email"),
+                _s("recipient_phone"),
                 _s("address"),
                 _s("city"),
                 _s("zip"),
@@ -392,7 +395,7 @@ def save_shipping(
         """
         UPDATE shipping SET
           order_name = ?, recipient_name = ?, recipient_email = ?,
-          address = ?, city = ?, zip = ?, province = ?, country = ?, note = ?,
+          recipient_phone = ?, address = ?, city = ?, zip = ?, province = ?, country = ?, note = ?,
           colli = ?, bda_ddt = ?, peso_reale_kg = ?, peso_volume = ?,
           is_international = ?, status = ?, updated_at = ?
         WHERE shopify_order_id = ?
@@ -401,6 +404,7 @@ def save_shipping(
             order_name or _s("order_name") or existing.get("order_name"),
             _s("recipient_name"),
             _s("recipient_email"),
+            _s("recipient_phone"),
             _s("address"),
             _s("city"),
             _s("zip"),

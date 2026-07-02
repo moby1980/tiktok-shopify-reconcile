@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}GoodBarber · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>GoodBarber (app mobile)</h1>
+  <p class="muted">
+    Ordini chiusi da export CSV GoodBarber (<code>export-ordersclosed-*.csv</code>).
+    La colonna <strong>reg IVA</strong> viene cercata nell'indice ricevute FAT (etichetta ordine <code>#num</code>),
+    oppure per importo e data; se manca la ricevuta, viene indicato un possibile incasso PayPal / Stripe banca
+    (<code>mov.N</code> = id movimento in DB, <strong>non</strong> reg PN).
+    La colonna <strong>Catena</strong> collega fattura → payout Stripe (export) → movimento banca quando possibile.
+  </p>
+  {% if flash_ok %}
+  <p class="ok">{{ flash_ok }}</p>
+  {% endif %}
+  {% if flash_err %}
+  <p class="err">{{ flash_err }}</p>
+  {% endif %}
+  {% if stats %}
+  <p class="muted">
+    Totale in DB: <strong>{{ stats.total }}</strong> —
+    con reg IVA: <strong>{{ stats.matched }}</strong> —
+    senza: <strong>{{ stats.unmatched }}</strong>.
+  </p>
+  {% endif %}
+
+  <div class="bank-toolbar" style="display:flex; flex-direction:column; gap:0.5rem; align-items:flex-start;">
+    <form method="get" action="/goodbarber" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+      <input type="hidden" name="page" value="1" />
+      <label for="from_date">Da</label>
+      <input id="from_date" type="date" name="from_date" value="{{ from_date }}" class="bank-input-light" />
+      <label for="to_date">A</label>
+      <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
+      <label for="q">Cerca</label>
+      <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:220px;" />
+      <label style="display:flex; align-items:center; gap:0.35rem;">
+        <input type="checkbox" name="only_unmatched" value="1" {% if only_unmatched %}checked{% endif %} />
+        Solo senza reg IVA
+      </label>
+      <label for="page_size">Righe</label>
+      <input id="page_size" type="number" name="page_size" value="{{ page_size }}" min="10" max="200" step="10" class="bank-input-light" style="width:4.25rem;" />
+      <button type="submit" class="bank-btn-soft">Filtra</button>
+    </form>
+    <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+      <form method="post" action="/goodbarber/import" enctype="multipart/form-data" class="js-wait-form" data-wait-message="Import GoodBarber…" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+        <label class="bank-btn-soft" style="cursor:pointer; margin:0;">
+          Carica CSV
+          <input type="file" name="goodbarber_csv" accept=".csv,text/csv" style="display:none;" onchange="this.form.requestSubmit()" />
+        </label>
+        <label for="gb_year" class="muted">Anno reg IVA</label>
+        <input id="gb_year" type="number" name="regiva_year" value="{{ work_year_str or '2025' }}" min="1990" max="2100" class="bank-input-light" style="width:5rem;" />
+      </form>
+      <form method="post" action="/goodbarber/rematch" class="js-wait-form" data-wait-message="Ricalcolo reg IVA…" style="margin:0;">
+        <input type="hidden" name="next_url" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+        <button type="submit" class="bank-btn-soft">Ricalcola reg IVA</button>
+      </form>
+      <a href="/stripe-payouts" class="bank-link-soft">Stripe payouts</a>
+      <a href="/receipts" class="bank-link-soft">Ricevute</a>
+    </div>
+  </div>
+
+  <p class="muted">Pagina {{ page }} — {{ rows|length }} ordini mostrati.</p>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th># GB</th>
+          <th>data</th>
+          <th>cliente</th>
+          <th>email</th>
+          <th>totale €</th>
+          <th>fatt.</th>
+          <th>reg IVA</th>
+          <th>match</th>
+          <th>incasso prob.</th>
+          <th>Catena</th>
+          <th>Stripe / banca</th>
+          <th>origine</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in rows %}
+        <tr>
+          <td><strong>#{{ row.order_num }}</strong></td>
+          <td>{{ row.order_date }}</td>
+          <td>{{ row.customer }}</td>
+          <td>{{ row.email or "" }}</td>
+          <td>{{ "%.2f"|format(row.total_eur) if row.total_eur is not none else "" }}</td>
+          <td>{{ row.invoice_num or "" }}</td>
+          <td>{% if row.regiva_display %}<strong>{{ row.regiva_display }}</strong>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td class="muted" style="font-size:0.85rem;">{{ row.regiva_match_method or "" }}</td>
+          <td class="muted" style="font-size:0.85rem;">{{ row.payment_hint or "" }}</td>
+          <td>
+            {% if row.chain_status == "linked" %}<span class="ok">Collegato</span>
+            {% elif row.chain_status == "paypal_linked" %}<span class="ok">PayPal</span>
+            {% elif row.chain_status == "no_invoice" %}
+            <span class="err">Senza fattura</span>
+            {% if row.chain_note and 'Incassato' in (row.chain_note or '') %}<span class="ok" style="font-size:0.85rem;"> · pagato</span>{% endif %}
+            {% elif row.chain_status == "unpaid" %}<span class="err">Non pagato</span>
+            {% elif row.chain_status == "no_bank" %}<span class="err">Banca assente</span>
+            {% else %}<span class="muted">—</span>{% endif %}
+            {% if row.chain_note %}<br /><span class="muted" style="font-size:0.8rem;">{{ row.chain_note }}</span>{% endif %}
+          </td>
+          <td class="muted" style="font-size:0.85rem;">
+            {% if row.stripe_payout_id %}<a href="/stripe-payouts?q={{ row.stripe_payout_id }}">Stripe #{{ row.stripe_payout_id }}</a>{% endif %}
+            {% if row.bank_transaction_id %}{% if row.stripe_payout_id %} · {% endif %}<a href="/browse/bank_transactions?bank_id={{ row.bank_transaction_id }}">Banca #{{ row.bank_transaction_id }}</a>{% endif %}
+            {% if not row.stripe_payout_id and not row.bank_transaction_id %}—{% endif %}
+          </td>
+          <td>{{ row.origin or "" }}</td>
+        </tr>
+      {% endfor %}
+      {% if not rows %}
+        <tr><td colspan="12" class="muted">Nessun ordine — carica un export CSV GoodBarber.</td></tr>
+      {% endif %}
+      </tbody>
+    </table>
+  </div>
+  <p class="pager">
+    {% if has_prev %}<a href="/goodbarber?page={{ page - 1 }}&amp;{{ filter_qs }}">← Precedente</a>{% endif %}
+    {% if has_next %}<a href="/goodbarber?page={{ page + 1 }}&amp;{{ filter_qs }}">Successiva →</a>{% endif %}
+  </p>
+</div>
+{% endblock %}

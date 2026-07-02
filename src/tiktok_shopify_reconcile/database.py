@@ -535,6 +535,111 @@ def enrich_shopify_orders_from_export(conn: sqlite3.Connection, df: pd.DataFrame
     return updated
 
 
+# Colonne aggiornate da sync API Shopify (totali, stato pagamento, anagrafica).
+SHOPIFY_API_SYNC_COLUMNS: tuple[str, ...] = (
+    "order_name",
+    "customer_name",
+    "customer_email",
+    "order_date",
+    "paid_at",
+    "order_created_at",
+    "total_sales",
+    "subtotal",
+    "shipping_amount",
+    "taxes",
+    "discount_code",
+    "discount_amount",
+    "shipping_method",
+    "payment_method",
+    "financial_status",
+    "tags_concat",
+    "tiktok_order_id",
+    "export_source",
+    "shopify_customer_id",
+    "billing_company",
+    "billing_address1",
+    "billing_address2",
+    "billing_city",
+    "billing_zip",
+    "billing_province",
+    "billing_country",
+    "billing_phone",
+    "shipping_name",
+    "shipping_company",
+    "shipping_address1",
+    "shipping_address2",
+    "shipping_city",
+    "shipping_zip",
+    "shipping_province",
+    "shipping_country",
+    "shipping_phone",
+    "customer_note",
+)
+
+
+def update_shopify_orders_from_api(
+    conn: sqlite3.Connection, patches: list[dict[str, object]]
+) -> int:
+    """Aggiorna ordini esistenti con dati API (totali post-reso inclusi)."""
+    ensure_shopify_table(conn)
+    if not patches:
+        return 0
+    table_cols = _table_columns(conn, "shopify_orders")
+    sync_cols = [c for c in SHOPIFY_API_SYNC_COLUMNS if c in table_cols]
+    updated = 0
+    for patch in patches:
+        try:
+            oid = int(patch["shopify_order_id"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        sets: list[str] = []
+        vals: list[object] = []
+        for col in sync_cols:
+            if col not in patch:
+                continue
+            raw = patch[col]
+            if raw is None or (isinstance(raw, float) and pd.isna(raw)):
+                continue
+            sets.append(f"{quote_ident(col)} = ?")
+            vals.append(raw)
+        if not sets:
+            continue
+        vals.append(oid)
+        cur = conn.execute(
+            f"UPDATE {quote_ident('shopify_orders')} SET {', '.join(sets)} "
+            f"WHERE {quote_ident('shopify_order_id')} = ?",
+            vals,
+        )
+        if cur.rowcount:
+            updated += int(cur.rowcount)
+    return updated
+
+
+def replace_shopify_order_line_items(
+    conn: sqlite3.Connection,
+    shopify_order_id: int,
+    rows: list[dict[str, object]],
+    imported_at: str,
+) -> int:
+    """Sostituisce tutte le righe articolo di un ordine (sync post-reso)."""
+    ensure_shopify_line_items_table(conn)
+    conn.execute(
+        f"DELETE FROM {quote_ident('shopify_order_line_items')} "
+        f"WHERE {quote_ident('shopify_order_id')} = ?",
+        (int(shopify_order_id),),
+    )
+    if not rows:
+        return 0
+    df = pd.DataFrame(rows)
+    df["imported_at"] = imported_at
+    df["row_hash"] = df.apply(
+        lambda r: stable_row_hash(r, exclude=frozenset({"row_hash", "imported_at"})),
+        axis=1,
+    )
+    df.to_sql("shopify_order_line_items", conn, if_exists="append", index=False)
+    return len(df)
+
+
 def import_shopify_line_items_deduped(
     conn: sqlite3.Connection, df: pd.DataFrame, imported_at: str
 ) -> DedupeStats:

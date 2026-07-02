@@ -97,28 +97,21 @@ def parse_sella_statement_text(full_text: str) -> list[BankMovement]:
     out: list[BankMovement] = []
     for raw in lines:
         line = raw.strip()
-        print(f"[bank-parse] raw={raw!r} stripped={line!r}")
-        line_norm = re.sub(r"\s+", "", line).upper()
         if not line:
-            print("[bank-parse] skip: empty line")
             continue
+        line_norm = re.sub(r"\s+", "", line).upper()
         if "RIEPILOGOMOVIMENTI" in line_norm:
             started = True
-            print("[bank-parse] marker found: RIEPILOGO MOVIMENTI")
             continue
         if not started:
-            print("[bank-parse] skip: before movement section")
             continue
         if line.upper().startswith("DATA") and "CONTABILE" in line.upper():
-            print("[bank-parse] skip: table header")
             continue
         if "SALDO FINALE" in line.upper() or "SALDO INIZIALE" in line.upper():
             m0 = _SALDO.match(line)
             if m0:
-                print("[bank-parse] skip: saldo row")
                 continue
         if "L'IMPORTO INIZIALE" in line.upper() or "COMUNICAZIONI" in line.upper():
-            print("[bank-parse] stop: footer section reached")
             break
 
         m = _MOVEMENT2.match(line)
@@ -131,7 +124,6 @@ def parse_sella_statement_text(full_text: str) -> list[BankMovement]:
             m = _MOVEMENT_SPACED.match(line)
             spaced = m is not None
         if not m:
-            print("[bank-parse] skip: regex no-match")
             continue
         if spaced:
             d1, m1, y1, d2, m2, y2, desc, amt_raw = m.groups()
@@ -142,12 +134,10 @@ def parse_sella_statement_text(full_text: str) -> list[BankMovement]:
         try:
             amt = _parse_it_amount(amt_raw)
         except ValueError:
-            print(f"[bank-parse] skip: bad amount {amt_raw!r}")
             continue
         desc = desc.strip()
         debit, credit = _classify_debit_credit(desc, amt)
         if debit is None and credit is None:
-            print("[bank-parse] skip: saldo/no-op classification")
             continue
         try:
             if compact:
@@ -157,7 +147,6 @@ def parse_sella_statement_text(full_text: str) -> list[BankMovement]:
                 bd = _dd_mm_yy_to_iso(dc_raw)
                 vd = _dd_mm_yy_to_iso(vv_raw)
         except ValueError:
-            print(f"[bank-parse] skip: bad date dc={dc_raw!r} vv={vv_raw!r}")
             continue
         out.append(
             BankMovement(
@@ -167,10 +156,6 @@ def parse_sella_statement_text(full_text: str) -> list[BankMovement]:
                 debit=debit,
                 credit=credit,
             )
-        )
-        print(
-            f"[bank-parse] ok: booking_date={bd} value_date={vd} "
-            f"description={desc!r} debit={debit} credit={credit}"
         )
     return out
 

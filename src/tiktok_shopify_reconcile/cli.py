@@ -24,6 +24,10 @@ from tiktok_shopify_reconcile.pipeline import (
     run_import,
 )
 from tiktok_shopify_reconcile.receipts import create_receipt_for_shopify_order
+from tiktok_shopify_reconcile.receipt_archive_import import (
+    clear_auto_written_bank_regiva,
+    import_receipt_archive_directory,
+)
 from tiktok_shopify_reconcile.shopify_api import (
     credentials_from_env,
     probe_connection,
@@ -184,6 +188,30 @@ def main() -> None:
     rc.add_argument("--shopify-order-id", type=int, required=True)
     rc.add_argument("--data-dir", type=Path, default=Path("data"))
     rc.add_argument("--year", type=int, default=None, help="Anno numerazione REGIVA")
+
+    rarch = sub.add_parser(
+        "receipt-archive-import",
+        help="Importa PDF ricevute da cartella (REGIVA ↔ ordine Shopify)",
+    )
+    rarch.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
+    rarch.add_argument(
+        "--dir",
+        type=Path,
+        required=True,
+        help="Cartella con PDF nominati per numero ricevuta (es. 84.pdf)",
+    )
+    rarch.add_argument("--year", type=int, default=2025, help="Anno REGIVA")
+
+    clear_reg = sub.add_parser(
+        "clear-auto-regiva-bank",
+        help="Rimuove reg PN banca scritte in automatico dall'indice ricevute (non quelle manuali)",
+    )
+    clear_reg.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
+    clear_reg.add_argument(
+        "--since",
+        default="2025-05-05",
+        help="Data contabile minima (YYYY-MM-DD) per le righe da controllare",
+    )
 
     lex = sub.add_parser(
         "label-shopify-exports",
@@ -513,6 +541,51 @@ def main() -> None:
         print(
             f"Ricevuta REGIVA {out.regiva_number}/{out.regiva_year} id={out.receipt_id} -> {out.pdf_path}"
         )
+    elif args.cmd == "receipt-archive-import":
+        import sqlite3
+
+        from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema
+
+        conn = sqlite3.connect(args.db)
+        try:
+            ensure_extended_schema(conn)
+            s = import_receipt_archive_directory(conn, args.dir, regiva_year=args.year)
+            conn.commit()
+        finally:
+            conn.close()
+        if s.errors:
+            for e in s.errors:
+                print(f"ERRORE: {e}")
+            raise SystemExit(1)
+        print(
+            f"Import ricevute {args.year}: {s.parsed}/{s.scanned} PDF, "
+            f"+{s.inserted} nuovi, {s.updated} aggiornati, "
+            f"{s.shopify_linked} collegati Shopify, "
+            f"{s.receipts_synced} receipts, {s.bank_rows_updated} ordini banca ripristinati."
+        )
+        if s.skipped_no_order:
+            print(f"Senza ordine nel PDF: {s.skipped_no_order}")
+        if s.skipped_unreadable:
+            print(f"Non leggibili: {s.skipped_unreadable}")
+    elif args.cmd == "clear-auto-regiva-bank":
+        import sqlite3
+
+        from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema
+
+        conn = sqlite3.connect(args.db)
+        try:
+            ensure_extended_schema(conn)
+            n, ids = clear_auto_written_bank_regiva(conn, since_date=args.since)
+            conn.commit()
+        finally:
+            conn.close()
+        print(f"Reg PN automatiche rimosse: {n} (da {args.since})")
+        if ids:
+            print("Id:", ", ".join(str(i) for i in ids[:30]), end="")
+            if len(ids) > 30:
+                print(f" … (+{len(ids) - 30})")
+            else:
+                print()
     elif args.cmd == "clear-shopify":
         if not args.yes:
             print(
@@ -542,8 +615,18 @@ def main() -> None:
             f"Sync Shopify API{mode}: letti {summary.fetched}, "
             f"nuovi ordini {summary.orders_inserted}, "
             f"già in DB (saltati) {summary.orders_skipped}, "
-            f"anagrafica aggiornata {summary.orders_enriched}, "
-            f"righe articolo +{summary.lines_inserted} (saltate {summary.lines_skipped})"
+            f"aggiornati {summary.orders_enriched} (totali/resi inclusi), "
+            f"righe articolo {summary.lines_replaced} riscritte"
+            + (
+                f", ricevute rigenerate {summary.receipts_regenerated}"
+                if summary.receipts_regenerated
+                else ""
+            )
+            + (
+                f", errori PDF {summary.receipts_regen_errors}"
+                if summary.receipts_regen_errors
+                else ""
+            )
         )
     elif args.cmd == "shopify-sync-payments":
         import os

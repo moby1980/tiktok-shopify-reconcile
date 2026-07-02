@@ -32,6 +32,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -186,6 +187,9 @@ def build_shipment_request(row: dict[str, object], config: GlsApiConfig) -> dict
         "Province": _s("province"),
         "Email": _s("recipient_email"),
     }
+    phone = re.sub(r"\D", "", _s("recipient_phone"))[:16]
+    if phone:
+        consignee_address["Phone"] = phone
     consignee_address = {k: v for k, v in consignee_address.items() if v}
 
     return {

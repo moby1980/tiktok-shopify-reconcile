@@ -76,8 +76,10 @@
             <th>data</th>
             <th>valuta</th>
             <th>descrizione</th>
-            <th>debit</th>
-            <th>credit</th>
+            <th title="Importo lordo (totale transazione)">debit</th>
+            <th title="Importo lordo (totale transazione)">credit</th>
+            <th>tariffa</th>
+            <th>netto</th>
             <th>codice</th>
             <th>invoice</th>
             <th>ordini_shopify</th>
@@ -86,13 +88,15 @@
         </thead>
         <tbody>
         {% for row in rows %}
-          <tr>
+          <tr id="pn-row-{{ row.id }}"{% if resume_id is defined and resume_id == row.id %} class="pn-resume-row"{% endif %}>
             <td>{{ row.progressivo }}</td>
             <td>{{ row.data_contabile }}</td>
             <td>{{ row.data_valuta }}</td>
             <td>{{ row.description }}</td>
             <td>{{ row.debit if row.debit is not none else "" }}</td>
             <td>{{ row.credit if row.credit is not none else "" }}</td>
+            <td>{{ row.tariffa if row.tariffa is not none else "" }}</td>
+            <td>{{ row.netto if row.netto is not none else "" }}</td>
             <td>
               {{ row.transaction_event_code }}
               {% if row.is_payout_transfer %}<span class="muted"> · trasf.</span>{% endif %}
@@ -109,7 +113,7 @@
               {% endif %}
             </td>
             <td class="bank-ref-col">
-              <input type="text" name="regiva_{{ row.id }}" value="{{ row.reg_iva }}" class="bank-input-light" autocomplete="off" />
+              {% include "reg_pn_cell.html" %}
             </td>
           </tr>
         {% endfor %}

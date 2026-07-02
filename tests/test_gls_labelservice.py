@@ -5,6 +5,7 @@ from tiktok_shopify_reconcile.gls_labelservice import (
     GlsLabelServiceConfig,
     build_add_parcel_xml,
     build_close_work_day_xml,
+    build_gls_send_preview,
     gls_labelservice_config_from_env,
 )
 
@@ -32,6 +33,7 @@ class TestGlsLabelServiceXml(unittest.TestCase):
             "peso_reale_kg": 1.5,
             "peso_volume": 1.0,
             "country": "Italia",
+            "recipient_phone": "+39 333 1234567",
         }
         xml = build_add_parcel_xml(row, cfg)
         self.assertIn("<Info>", xml)
@@ -41,6 +43,7 @@ class TestGlsLabelServiceXml(unittest.TestCase):
         self.assertIn("<RagioneSociale>Mario Rossi</RagioneSociale>", xml)
         self.assertIn("<TipoSpedizione>N</TipoSpedizione>", xml)
         self.assertIn("<PesoReale>1,5</PesoReale>", xml)
+        self.assertIn("<Cellulare1>393331234567</Cellulare1>", xml)
 
     def test_build_add_parcel_cee_defaults_from_order_total(self):
         cfg = self._cfg()
@@ -125,6 +128,36 @@ class TestGlsLabelServiceXml(unittest.TestCase):
                 cfg,
             )
         self.assertIn("Telefono", str(ctx.exception))
+
+    def test_build_gls_send_preview_redacts_password(self):
+        cfg = self._cfg()
+        row = {
+            "id": 7,
+            "shopify_order_id": 99,
+            "order_name": "#2741",
+            "recipient_name": "Cindy Narzisi",
+            "address": "Bahnhofstrasse 59",
+            "city": "pfungstadt",
+            "zip": "64319",
+            "country": "DE",
+            "bda_ddt": "#2741",
+            "colli": 1,
+            "peso_reale_kg": 1.0,
+            "total_sales": 50.0,
+            "recipient_phone": "+4917624090295",
+        }
+        os.environ["GLS_RECIPIENT_PHONE"] = "004917624090295"
+        try:
+            preview = build_gls_send_preview(row, cfg)
+        finally:
+            os.environ.pop("GLS_RECIPIENT_PHONE", None)
+        self.assertIsNone(preview["error"])
+        self.assertEqual(preview["order_name"], "#2741")
+        self.assertIn("AddParcel", preview["fields"][0]["value"])
+        assert preview["xml_preview"] is not None
+        self.assertNotIn("secret", preview["xml_preview"])
+        self.assertIn("********", preview["xml_preview"])
+        self.assertIn("Cindy Narzisi", preview["xml_preview"])
 
     def test_close_work_day_xml(self):
         cfg = self._cfg()

@@ -26,6 +26,8 @@ from tiktok_shopify_reconcile.activities import (
     set_activity_status,
     split_timeline,
     update_note,
+    update_activity_fields,
+    get_activity,
 )
 from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema
 
@@ -61,6 +63,26 @@ class TestActivities(unittest.TestCase):
 
             events = list_events(conn, aid)
             self.assertGreaterEqual(len(events), 3)
+            conn.close()
+
+    def test_activity_description_detail_only_field(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = self._conn(td)
+            aid = create_activity(
+                conn,
+                title="Reso cliente",
+                description="Verificare tracking GLS e contattare assistenza.",
+            )
+            conn.commit()
+            act = get_activity(conn, aid)
+            self.assertEqual(act["description"], "Verificare tracking GLS e contattare assistenza.")
+            update_activity_fields(conn, aid, description="Aggiornato: pacco arrivato in hub.")
+            conn.commit()
+            act2 = get_activity(conn, aid)
+            self.assertEqual(act2["description"], "Aggiornato: pacco arrivato in hub.")
+            board = list_board_activities(conn, status=STATUS_NUOVO)
+            self.assertEqual(board[0]["title"], "Reso cliente")
+            self.assertIn("description", board[0])
             conn.close()
 
     def test_note_with_reminder(self):

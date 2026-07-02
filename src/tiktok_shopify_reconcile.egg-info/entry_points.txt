@@ -1,3 +1,4 @@
 [console_scripts]
+shopify-hub-web = tiktok_shopify_reconcile.web.__main__:main
 tiktok-shopify-import = tiktok_shopify_reconcile.cli:main
 tiktok-shopify-web = tiktok_shopify_reconcile.web.__main__:main

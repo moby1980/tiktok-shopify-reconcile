@@ -17,11 +17,11 @@
 
   {% if can_create_gls_label and shipping_id %}
   <div class="gls-action-box">
-    <p><strong>Passo successivo:</strong> genera l’etichetta su GLS (MU162).</p>
+    <p><strong>Passo successivo:</strong> controlla l’anteprima e invia l’etichetta a GLS (MU162).</p>
     <p style="margin:0.75rem 0;">
-      <a href="/shipping/create-label/{{ shipping_id }}" class="bank-link-soft gls-action-btn">Crea etichetta GLS (MU162)</a>
+      <a href="/shipping/create-label/{{ shipping_id }}" class="bank-link-soft gls-action-btn">Anteprima e invio GLS (MU162)</a>
     </p>
-    <p class="muted" style="margin:0;">Oppure dalla lista Spedizioni: <strong>Crea etichette (validate)</strong> per tutte le validate.</p>
+    <p class="muted" style="margin:0;">Oppure dalla lista Spedizioni: <strong>Crea etichette (validate)</strong> per tutte le validate (con conferma).</p>
   </div>
   {% elif status == 'validata' and shipping_id and not gls_mu162_ready %}
   <p class="err">MU162 non configurato: imposta <code>GLS_SEDE</code>, <code>GLS_PASSWORD</code>, <code>GLS_CODICE_CLIENTE</code> e <code>GLS_CODICE_CONTRATTO</code> in <code>.env</code> e riavvia il server.</p>
@@ -75,6 +75,9 @@
     <label>Email
       <input type="text" name="recipient_email" value="{{ data.recipient_email or '' }}" class="bank-input-light" />
     </label>
+    <label>Cellulare destinatario
+      <input type="text" name="recipient_phone" value="{{ data.recipient_phone or '' }}" class="bank-input-light" inputmode="tel" autocomplete="tel" />
+    </label>
     <label>Indirizzo
       <input type="text" name="address" value="{{ data.address or '' }}" class="bank-input-light" />
     </label>
@@ -90,8 +93,8 @@
     <label>Paese
       <input type="text" name="country" value="{{ data.country or '' }}" class="bank-input-light" />
     </label>
-    <label>Note
-      <input type="text" name="note" value="{{ data.note or '' }}" class="bank-input-light" />
+    <label>Note etichetta GLS
+      <input type="text" name="note" value="{{ data.note or '' }}" class="bank-input-light" maxlength="40" title="Note spedizione GLS (max 40 caratteri). Precaricate dalle note cliente Shopify se presenti." />
     </label>
 
     <h2>Collo</h2>

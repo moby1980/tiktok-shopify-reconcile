@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
@@ -95,6 +96,28 @@ def _normalize_invoice(val: object) -> str | None:
     return s
 
 
+def _order_refs_from_paypal_row(
+    invoice_id: object,
+    custom_field: object,
+    description: object,
+) -> list[str]:
+    """Riferimenti ordine Shopify (#NNNN) da campi PayPal e descrizione (es. T0011 modifica)."""
+    seen: set[str] = set()
+    out: list[str] = []
+
+    def add(val: object) -> None:
+        inv = _normalize_invoice(val)
+        if inv and inv not in seen:
+            seen.add(inv)
+            out.append(inv)
+
+    add(invoice_id)
+    add(custom_field)
+    for m in re.finditer(r"#(\d+)\b", str(description or "")):
+        add(m.group(0))
+    return out
+
+
 def _shopify_order_labels_text(conn: sqlite3.Connection, order_ids: list[int]) -> str | None:
     if not order_ids:
         return None
@@ -111,9 +134,7 @@ def _shopify_order_labels_text(conn: sqlite3.Connection, order_ids: list[int]) -
     return "|".join(labels)
 
 
-def _load_paypal_orders(
-    conn: sqlite3.Connection,
-) -> list[dict[str, object]]:
+def _load_shopify_orders(conn: sqlite3.Connection) -> list[dict[str, object]]:
     ensure_shopify_table(conn)
     date_expr = _order_date_sql_expr()
     rows = conn.execute(
@@ -125,9 +146,7 @@ def _load_paypal_orders(
                substr({date_expr}, 1, 10) AS odt,
                order_name
         FROM shopify_orders
-        WHERE payment_method IS NOT NULL
-          AND LOWER(payment_method) LIKE '%paypal%'
-          AND {date_expr} IS NOT NULL
+        WHERE {date_expr} IS NOT NULL
           AND TRIM({date_expr}) != ''
         """
     ).fetchall()
@@ -144,9 +163,27 @@ def _load_paypal_orders(
                 "amount": amt,
                 "order_date": odt,
                 "order_name": str(r[5] or ""),
+                "payment_method": str(r[3] or ""),
             }
         )
     return out
+
+
+def _load_paypal_orders(
+    conn: sqlite3.Connection,
+) -> list[dict[str, object]]:
+    return [o for o in _load_shopify_orders(conn) if _is_paypal_order(o.get("payment_method"))]
+
+
+def _orders_by_invoice_index(
+    orders: list[dict[str, object]],
+) -> dict[str, list[dict[str, object]]]:
+    index: dict[str, list[dict[str, object]]] = {}
+    for o in orders:
+        for key in (_normalize_invoice(o.get("order_name")), _normalize_invoice(o.get("label"))):
+            if key:
+                index.setdefault(key, []).append(o)
+    return index
 
 
 def run_paypal_order_match(
@@ -172,8 +209,8 @@ def run_paypal_order_match(
 
         paypal_rows = conn.execute(
             """
-            SELECT id, booking_date, credit, invoice_id, custom_field, reconcile_ref,
-                   is_payout_transfer
+            SELECT id, booking_date, credit, invoice_id, custom_field, description,
+                   reconcile_ref, is_payout_transfer
             FROM paypal_transactions
             WHERE credit IS NOT NULL AND credit > 0
               AND COALESCE(is_payout_transfer, 0) = 0
@@ -182,15 +219,13 @@ def run_paypal_order_match(
         ).fetchall()
         paypal_credits_total = len(paypal_rows)
 
+        all_orders = _load_shopify_orders(conn)
         orders = _load_paypal_orders(conn)
         paypal_orders_pool = len(orders)
         orders_by_date: dict[str, list[dict[str, object]]] = defaultdict(list)
-        orders_by_invoice: dict[str, list[dict[str, object]]] = {}
         for o in orders:
             orders_by_date[str(o["order_date"])].append(o)
-            for key in (_normalize_invoice(o.get("order_name")), _normalize_invoice(o.get("label"))):
-                if key:
-                    orders_by_invoice.setdefault(key, []).append(o)
+        orders_by_invoice = _orders_by_invoice_index(all_orders)
 
         for prow in paypal_rows:
             pid = int(prow["id"])
@@ -203,9 +238,10 @@ def run_paypal_order_match(
                 continue
 
             hit_orders: list[int] = []
-            inv = _normalize_invoice(prow["invoice_id"])
-            if inv and inv in orders_by_invoice:
-                for o in orders_by_invoice[inv]:
+            for inv in _order_refs_from_paypal_row(
+                prow["invoice_id"], prow["custom_field"], prow["description"]
+            ):
+                for o in orders_by_invoice.get(inv, []):
                     if _amount_matches(
                         float(o["amount"]),
                         pcredit,
@@ -215,6 +251,7 @@ def run_paypal_order_match(
                         hit_orders.append(int(o["shopify_order_id"]))
                 if hit_orders:
                     matched_by_invoice += 1
+                    break
 
             if not hit_orders:
                 pool = orders_by_date.get(piso, [])

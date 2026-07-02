@@ -5,6 +5,9 @@
   <p class="muted"><a href="/browse/shopify_orders">← Shopify ordini</a></p>
   <h1>Ordine {{ display_name }}</h1>
   <p class="muted">ID Shopify: <code>{{ shopify_order_id }}</code></p>
+  {% if tiktok_order_id %}
+  <p><a href="/tiktok/order/{{ tiktok_order_id }}" class="bank-link-soft">Ordine TikTok {{ tiktok_order_id }}</a></p>
+  {% endif %}
   <p><a href="/shipping/order/{{ shopify_order_id }}" class="bank-link-soft">Crea / modifica etichetta di spedizione</a></p>
   {% if shipping_row %}
   <p class="muted">

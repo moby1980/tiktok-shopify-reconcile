@@ -1,0 +1,45 @@
+<div class="reg-pn-cell">
+  <div class="reg-pn-cell-main">
+    <input type="text" name="regiva_{{ row.id }}" value="{{ row.reg_iva }}" class="bank-input-light reg-pn-input" autocomplete="off" size="4" />
+    {% if row.reg_iva_suggested and not row.reg_iva %}
+    <button
+      type="button"
+      class="icon-action-btn reg-pn-suggest-btn"
+      data-regiva-suggest="{{ row.reg_iva_suggested }}"
+      title="Applica suggerimento reg PN: {{ row.reg_iva_suggested }}"
+      aria-label="Applica suggerimento reg PN: {{ row.reg_iva_suggested }}"
+    >?</button>
+    {% endif %}
+    {% if row.pn_note_id %}
+    <button type="button" class="icon-action-btn js-pn-note-modal" data-note-id="{{ row.pn_note_id }}" title="Apri nota PN {{ row.reg_iva }}" aria-label="Apri nota PN {{ row.reg_iva }}">
+      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+        <line x1="16" y1="13" x2="8" y2="13"/>
+        <line x1="16" y1="17" x2="8" y2="17"/>
+      </svg>
+    </button>
+    {% endif %}
+  </div>
+  {% if row.reg_iva_suggested and not row.reg_iva %}
+  <div class="reg-pn-suggest-hint" title="Suggerimento reg PN (clicca ? o il numero per copiare)">
+    {% for part in row.reg_iva_suggested.split('|') %}
+    <span class="reg-pn-suggest-part js-regiva-suggest-part" data-regiva-value="{{ part }}" title="Clicca per copiare nel campo">{{ part }}</span>{% if not loop.last %}<span class="reg-pn-suggest-sep"> · </span>{% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if row.bonifico_order_suggested %}
+  <div class="reg-pn-bonifico-hint" title="{{ row.bonifico_order_suggested_detail or row.bonifico_order_suggested }}">
+    Ordine: {% for part in row.bonifico_order_suggested.split(' · ') %}
+    <span class="reg-pn-suggest-part">{{ part }}</span>{% if not loop.last %}<span class="reg-pn-suggest-sep"> · </span>{% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if row.goodbarber_order_suggested %}
+  <div class="reg-pn-bonifico-hint" title="{{ row.goodbarber_order_suggested_detail or row.goodbarber_order_suggested }}">
+    GoodBarber: {% for part in row.goodbarber_order_suggested.split(' · ') %}
+    <span class="reg-pn-suggest-part">{{ part }}</span>{% if not loop.last %}<span class="reg-pn-suggest-sep"> · </span>{% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>

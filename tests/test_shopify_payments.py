@@ -173,3 +173,139 @@ def test_bank_match_shopify_payout(tmp_path: Path) -> None:
     conn.close()
     assert ref == "SP:999"
     assert payout_ids == "999"
+
+
+def test_bank_match_dedupes_payout_on_two_stripe_credits(tmp_path: Path) -> None:
+    """Stesso payout non deve comparire su due righe banca (55,13 esatto vs 54,36 vicino)."""
+    db = tmp_path / "test.db"
+    conn = sqlite3.connect(db)
+    ensure_extended_schema(conn)
+    ensure_tiktok_stub_tables(conn)
+    imported_at = datetime.now(timezone.utc).isoformat()
+    import_shopify_payments_upsert(
+        conn,
+        [
+            payout_node_to_row(
+                {
+                    "legacyResourceId": "127731663184",
+                    "issuedAt": "2025-05-29T00:00:00Z",
+                    "status": "PAID",
+                    "transactionType": "DEPOSIT",
+                    "net": {"amount": "55.13", "currencyCode": "EUR"},
+                    "gross": {"amount": "55.13", "currencyCode": "EUR"},
+                },
+                export_source=None,
+            )
+        ],
+        imported_at,
+    )
+    import_shopify_payout_transactions_upsert(
+        conn,
+        [
+            balance_node_to_row(
+                {
+                    "id": "gid://shopify/ShopifyPaymentsBalanceTransaction/1",
+                    "type": "CHARGE",
+                    "transactionDate": "2025-05-26T11:59:09Z",
+                    "sourceOrderTransactionId": "8505904005456",
+                    "associatedOrder": {
+                        "id": "gid://shopify/Order/7062486843728",
+                        "name": "#2107",
+                    },
+                    "associatedPayout": {
+                        "id": "gid://shopify/ShopifyPaymentsPayout/127731663184"
+                    },
+                    "amount": {"amount": "24.9", "currencyCode": "EUR"},
+                    "fee": {"amount": "0.72", "currencyCode": "EUR"},
+                    "net": {"amount": "24.18", "currencyCode": "EUR"},
+                },
+                export_source=None,
+                payout_id="127731663184",
+            ),
+            balance_node_to_row(
+                {
+                    "id": "gid://shopify/ShopifyPaymentsBalanceTransaction/2",
+                    "type": "CHARGE",
+                    "transactionDate": "2025-05-26T14:11:47Z",
+                    "sourceOrderTransactionId": "8506908901712",
+                    "associatedOrder": {
+                        "id": "gid://shopify/Order/7063373775184",
+                        "name": "#2108",
+                    },
+                    "associatedPayout": {
+                        "id": "gid://shopify/ShopifyPaymentsPayout/127731663184"
+                    },
+                    "amount": {"amount": "31.8", "currencyCode": "EUR"},
+                    "fee": {"amount": "0.85", "currencyCode": "EUR"},
+                    "net": {"amount": "30.95", "currencyCode": "EUR"},
+                },
+                export_source=None,
+                payout_id="127731663184",
+            ),
+        ],
+        imported_at,
+    )
+    conn.execute(
+        """
+        INSERT INTO tiktok_payments (
+          row_hash, imported_at, tiktok_payment_id, recon_payment_date, recon_payment_amount
+        ) VALUES ('tt1', ?, '3460129552110688782', '2025-05-29', 54.36)
+        """,
+        (imported_at,),
+    )
+    conn.execute(
+        """
+        INSERT INTO tiktok_order_details (
+          row_hash, imported_at, tiktok_order_id, payment_id, fees
+        ) VALUES ('d1', ?, '576746219383068987', '3460129552110688782', -1.0)
+        """,
+        (imported_at,),
+    )
+    conn.execute(
+        """
+        INSERT INTO tiktok_order_details (
+          row_hash, imported_at, tiktok_order_id, payment_id, fees
+        ) VALUES ('d2', ?, '576746832430340514', '3460129552110688782', -1.34)
+        """,
+        (imported_at,),
+    )
+    conn.execute(
+        """
+        INSERT INTO shopify_orders (
+          shopify_order_id, order_name, order_label, tiktok_order_id, imported_at
+        ) VALUES
+          (6666049913173, 'VS-1019', 'VS-1019', '576746219383068987', ?),
+          (6671469347157, 'VS-1022', 'VS-1022', '576746832430340514', ?)
+        """,
+        (imported_at,),
+    )
+    conn.executemany(
+        """
+        INSERT INTO bank_transactions (row_hash, booking_date, credit, imported_at)
+        VALUES (?, '2025-05-29', ?, ?)
+        """,
+        [("b316", 55.13, imported_at), ("b318", 54.36, imported_at)],
+    )
+    conn.commit()
+    conn.close()
+
+    run_bank_payment_match(db)
+
+    conn = sqlite3.connect(db)
+    rows = {
+        r[0]: r[1:]
+        for r in conn.execute(
+            """
+            SELECT row_hash, reconcile_ref, shopify_payout_ids, shopify_order_labels
+            FROM bank_transactions ORDER BY credit DESC
+            """
+        ).fetchall()
+    }
+    conn.close()
+    assert rows["b316"][0] == "SP:127731663184"
+    assert rows["b316"][1] == "127731663184"
+    assert "#2107" in (rows["b316"][2] or "")
+    assert rows["b318"][0].startswith("SH:")
+    assert rows["b318"][1] in (None, "")
+    assert "VS-1019" in (rows["b318"][2] or "")
+    assert "#2107" not in (rows["b318"][2] or "")

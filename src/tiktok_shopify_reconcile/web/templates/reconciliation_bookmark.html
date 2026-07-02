@@ -1,0 +1,140 @@
+{% if reconciliation_bookmark %}
+<style>
+  .pn-bookmark-card {
+    border-left: 4px solid #f59e0b;
+    background: #fffbeb;
+    padding: 0.65rem 1rem;
+    margin-bottom: 1rem;
+  }
+  .pn-bookmark-header {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .pn-bookmark-header.is-expanded { margin-bottom: 0.5rem; }
+  .pn-bookmark-inline {
+    flex: 1;
+    min-width: 12rem;
+    font-size: 0.875rem;
+    color: #78350f;
+    line-height: 1.45;
+    padding-top: 0.15rem;
+  }
+  .pn-bookmark-inline a { color: #b45309; }
+  .pn-bookmark-body { font-size: 0.875rem; }
+  .pn-bookmark-meta {
+    color: #64748b;
+    font-size: 0.875rem;
+    margin: 0.15rem 0;
+  }
+  .pn-bookmark-actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 0.5rem 0;
+  }
+  .pn-bookmark-form {
+    display: grid;
+    gap: 0.65rem;
+    max-width: 36rem;
+    margin-top: 0.5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid #fde68a;
+  }
+  .pn-bookmark-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.85rem;
+  }
+  .pn-bookmark-form-row {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .pn-bookmark-form textarea {
+    min-height: 3.5rem;
+    resize: vertical;
+    font-family: inherit;
+  }
+</style>
+<div class="card pn-bookmark-card" data-pn-bookmark>
+  <div class="pn-bookmark-header" data-pn-bookmark-header tabindex="0" role="button" title="Clic per nascondere il segnalibro">
+    <button type="button" class="tsr-col-eye-btn pn-bookmark-eye" aria-label="Mostra segnalibro Reg PN" aria-expanded="false">
+      <svg class="tsr-col-eye-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+      <span class="tsr-col-eye-tip" role="tooltip">Mostra dettagli</span>
+    </button>
+    <div class="pn-bookmark-inline">
+      <strong>Reg PN</strong>:
+      {{ reconciliation_bookmark.work_month_label or "—" }}
+      · prossimo <strong>{{ reconciliation_bookmark.next_source_label }}</strong>
+      {% if reconciliation_bookmark.last_reg_pn %} · ultimo PN <strong>{{ reconciliation_bookmark.last_reg_pn }}</strong>{% endif %}
+      · <a href="{{ reconciliation_bookmark.resume_url }}">Riprendi →</a>
+      · <a href="#pn-bookmark" class="js-pn-bookmark-expand">Modifica</a>
+    </div>
+  </div>
+
+  <div class="pn-bookmark-body" data-pn-bookmark-body hidden>
+    {% if bookmark_ok %}<p class="ok">{{ bookmark_ok }}</p>{% endif %}
+
+    {% if reconciliation_bookmark.last_reg_pn %}
+    <p class="pn-bookmark-meta">
+      Ultimo Reg PN <strong>{{ reconciliation_bookmark.last_reg_pn }}</strong>
+      {% if reconciliation_bookmark.last_tx_source_label %}
+      — {{ reconciliation_bookmark.last_tx_source_label }}
+      {% if reconciliation_bookmark.last_tx_date_it %}{{ reconciliation_bookmark.last_tx_date_it }}{% endif %}
+      {% if reconciliation_bookmark.last_tx_id %} · id {{ reconciliation_bookmark.last_tx_id }}{% endif %}
+      {% if reconciliation_bookmark.last_tx_label %} · «{{ reconciliation_bookmark.last_tx_label }}»{% endif %}
+      {% endif %}
+    </p>
+    {% endif %}
+
+    {% if reconciliation_bookmark.suggested_next %}
+    <p class="pn-bookmark-meta">
+      Prossima riga senza PN{% if reconciliation_bookmark.resume_work_month != reconciliation_bookmark.work_month %} ({{ reconciliation_bookmark.resume_work_month_label }}){% endif %}:
+      {{ reconciliation_bookmark.suggested_next_date_it }}
+      · id {{ reconciliation_bookmark.suggested_next.id }}
+      {% if reconciliation_bookmark.suggested_next.description %}
+      · «{{ reconciliation_bookmark.suggested_next.description }}»
+      {% endif %}
+    </p>
+    {% endif %}
+
+    {% if reconciliation_bookmark.note %}
+    <p class="pn-bookmark-meta">Nota: {{ reconciliation_bookmark.note }}</p>
+    {% endif %}
+
+    <div class="pn-bookmark-actions">
+      <a href="{{ reconciliation_bookmark.resume_url }}" class="bank-btn-soft" style="text-decoration:none;">Riprendi →</a>
+    </div>
+
+    <details>
+      <summary class="bank-link-soft" style="cursor:pointer;">Modifica segnalibro</summary>
+      <form method="post" action="/reconciliation-bookmark/update" class="pn-bookmark-form js-wait-form" data-wait-message="Salvataggio segnalibro…">
+        <input type="hidden" name="next_url" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+        <div class="pn-bookmark-form-row">
+          <label style="min-width:9rem;">Mese
+            <input type="month" name="work_month" value="{{ reconciliation_bookmark.work_month }}" class="bank-input-light" required />
+          </label>
+          <label style="min-width:10rem;">Prossimo estratto
+            <select name="next_source" class="bank-input-light">
+              {% for code, label in reconciliation_bookmark.source_choices %}
+              <option value="{{ code }}" {% if reconciliation_bookmark.next_source == code %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label style="min-width:7rem;">Ultimo Reg PN
+            <input type="text" name="last_reg_pn" value="{{ reconciliation_bookmark.last_reg_pn or '' }}" class="bank-input-light" autocomplete="off" />
+          </label>
+        </div>
+        <label>Nota libera
+          <textarea name="note" class="bank-input-light">{{ reconciliation_bookmark.note or '' }}</textarea>
+        </label>
+        <button type="submit" class="bank-btn-soft">Salva segnalibro</button>
+      </form>
+    </details>
+  </div>
+</div>
+{% endif %}

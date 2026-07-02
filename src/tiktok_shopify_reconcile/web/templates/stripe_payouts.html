@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Stripe payouts · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Stripe — payout verso banca</h1>
+  <p class="muted">
+    Export CSV dal Dashboard Stripe (<code>Stripe_all_payouts.csv</code>).
+    Ogni riga è un bonifico verso la banca; la colonna <strong>Banca</strong> indica se c’è un risconto
+    nell’estratto conto (importo + data arrivo). Gli ordini GoodBarber collegati compaiono in
+    <a href="/goodbarber">GoodBarber</a>.
+  </p>
+  {% if flash_ok %}
+  <p class="ok">{{ flash_ok }}</p>
+  {% endif %}
+  {% if flash_err %}
+  <p class="err">{{ flash_err }}</p>
+  {% endif %}
+  {% if stats %}
+  <p class="muted">
+    Totale: <strong>{{ stats.total }}</strong> —
+    in banca: <strong>{{ stats.matched }}</strong> —
+    mancanti: <strong>{{ stats.unmatched }}</strong>.
+  </p>
+  {% endif %}
+
+  <div class="bank-toolbar" style="display:flex; flex-direction:column; gap:0.5rem; align-items:flex-start;">
+    <form method="get" action="/stripe-payouts" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+      <input type="hidden" name="page" value="1" />
+      <label for="from_date">Da</label>
+      <input id="from_date" type="date" name="from_date" value="{{ from_date }}" class="bank-input-light" />
+      <label for="to_date">A</label>
+      <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
+      <label for="q">Cerca</label>
+      <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:220px;" />
+      <label style="display:flex; align-items:center; gap:0.35rem;">
+        <input type="checkbox" name="only_unmatched_bank" value="1" {% if only_unmatched_bank %}checked{% endif %} />
+        Solo senza banca
+      </label>
+      <label for="page_size">Righe</label>
+      <input id="page_size" type="number" name="page_size" value="{{ page_size }}" min="10" max="200" step="10" class="bank-input-light" style="width:4.25rem;" />
+      <button type="submit" class="bank-btn-soft">Filtra</button>
+    </form>
+    <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+      <form method="post" action="/stripe-payouts/import" enctype="multipart/form-data" class="js-wait-form" data-wait-message="Import Stripe…" style="display:flex; gap:0.5rem; align-items:center; margin:0;">
+        <label class="bank-btn-soft" style="cursor:pointer; margin:0;">
+          Carica CSV
+          <input type="file" name="stripe_payouts_csv" accept=".csv,text/csv" style="display:none;" onchange="this.form.requestSubmit()" />
+        </label>
+      </form>
+      <form method="post" action="/stripe-payouts/rematch-bank" class="js-wait-form" data-wait-message="Riscontro banca…" style="margin:0;">
+        <input type="hidden" name="next_url" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+        <button type="submit" class="bank-btn-soft">Riscontro banca</button>
+      </form>
+      <a href="/goodbarber" class="bank-link-soft">GoodBarber</a>
+      <a href="/browse/bank_transactions" class="bank-link-soft">Banca</a>
+      <a href="/upload" class="bank-link-soft">Altri import</a>
+    </div>
+  </div>
+
+  <p class="muted">Pagina {{ page }} — {{ rows|length }} payout mostrati.</p>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>Arrivo</th>
+          <th>Importo €</th>
+          <th>Stato</th>
+          <th>Payout ID</th>
+          <th>Banca</th>
+          <th>Riscontro</th>
+          <th>GoodBarber</th>
+          <th>reg PN</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in rows %}
+        <tr>
+          <td>{{ row.arrival_date_it or row.arrival_date }}</td>
+          <td><strong>{{ "%.2f"|format(row.amount_eur) if row.amount_eur is not none else "" }}</strong></td>
+          <td>{{ row.status or "" }}</td>
+          <td><code style="font-size:0.8rem;">{{ row.payout_id }}</code></td>
+          <td>
+            {% if row.bank_transaction_id %}
+            <a href="/browse/bank_transactions?bank_id={{ row.bank_transaction_id }}">{{ row.bank_label }}</a>
+            {% else %}<span class="muted">—</span>{% endif %}
+          </td>
+          <td>
+            {% if row.bank_matched %}
+            <span class="ok">Sì</span>
+            {% else %}
+            <span class="err">No</span>
+            {% endif %}
+          </td>
+          <td>{% if row.gb_order_num %}<a href="/goodbarber?q={{ row.gb_order_num }}">#{{ row.gb_order_num }}</a>{% else %}—{% endif %}</td>
+          <td>{{ row.gb_regiva or "" }}</td>
+        </tr>
+      {% endfor %}
+      {% if not rows %}
+        <tr><td colspan="8" class="muted">Nessun payout — carica <code>Stripe_all_payouts.csv</code>.</td></tr>
+      {% endif %}
+      </tbody>
+    </table>
+  </div>
+  <p class="pager">
+    {% if has_prev %}<a href="/stripe-payouts?page={{ page - 1 }}&amp;{{ filter_qs }}">← Precedente</a>{% endif %}
+    {% if has_next %}<a href="/stripe-payouts?page={{ page + 1 }}&amp;{{ filter_qs }}">Successiva →</a>{% endif %}
+  </p>
+</div>
+{% endblock %}

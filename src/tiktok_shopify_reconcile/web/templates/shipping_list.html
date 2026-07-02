@@ -46,9 +46,7 @@
 
   <div class="bank-toolbar shipping-page-toolbar">
     {% if gls_mu162_ready %}
-    <form method="post" action="/shipping/print-batch" class="js-wait-form" data-wait-message="Creazione etichette GLS…" style="margin:0;">
-      <button type="submit" class="bank-btn-soft">Crea etichette (validate)</button>
-    </form>
+    <a href="/shipping/print-batch/confirm" class="bank-btn-soft gls-action-btn" style="text-decoration:none; display:inline-block;">Crea etichette (validate)</a>
     {% endif %}
     <form method="post" action="/shipping/close-workday" class="js-wait-form" data-wait-message="CloseWorkDay GLS…" style="margin:0;">
       <button type="submit" class="bank-link-soft">Chiudi giornata GLS</button>
@@ -78,10 +76,17 @@
         Apri l’ordine, controlla i dati, poi <strong>Salva e valida</strong> e crea su GLS.
       </p>
       <p class="bank-toolbar shipping-zone-toolbar">
+        <form method="get" action="/shipping" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+          <input type="hidden" name="pending" value="{{ pending_mode }}" />
+          <label for="shipping_q">Cerca ordine</label>
+          <input id="shipping_q" type="text" name="q" value="{{ shipping_q or '' }}" class="bank-input-light" placeholder="#2741" style="min-width:8rem;" />
+          <button type="submit" class="bank-btn-soft">Cerca</button>
+          {% if shipping_q %}<a href="/shipping?pending={{ pending_mode }}#da-spedire" class="bank-link-soft">Azzera</a>{% endif %}
+        </form>
         {% if pending_mode == 'unfulfilled' %}
-        <a href="/shipping?pending=all#da-spedire" class="bank-link-soft">Mostra anche ordini già evasi</a>
+        <a href="/shipping?pending=all{% if shipping_q %}&amp;q={{ shipping_q | urlencode }}{% endif %}#da-spedire" class="bank-link-soft">Mostra anche ordini già evasi</a>
         {% else %}
-        <a href="/shipping#da-spedire" class="bank-link-soft">Solo non evasi</a>
+        <a href="/shipping{% if shipping_q %}?q={{ shipping_q | urlencode }}{% endif %}#da-spedire" class="bank-link-soft">Solo non evasi</a>
         {% endif %}
         <a href="/browse/shopify_orders" class="bank-link-soft">Tutti gli ordini Shopify</a>
       </p>
@@ -93,17 +98,6 @@
             </tr>
           </thead>
           <tbody>
-            {% for p in to_ship_pending %}
-            <tr>
-              <td><a href="/shipping/order/{{ p.shopify_order_id }}">{{ p.order_name or p.shopify_order_id }}</a></td>
-              <td><span class="shipping-badge shipping-badge--new">Nuovo</span></td>
-              <td class="muted">—</td>
-              <td>{{ p.recipient_name or "" }}</td>
-              <td>{{ p.city or "" }}</td>
-              <td>{{ gls_zone_label(gls_shipping_zone(p.country)) if p.country else "—" }}</td>
-              <td><a href="/shipping/order/{{ p.shopify_order_id }}" class="bank-link-soft">Prepara</a></td>
-            </tr>
-            {% endfor %}
             {% for r in to_ship_labels %}
             <tr>
               <td><a href="/shipping/order/{{ r.shopify_order_id }}">{{ r.order_name or r.shopify_order_id }}</a></td>
@@ -120,12 +114,26 @@
               </td>
             </tr>
             {% endfor %}
+            {% for p in to_ship_pending %}
+            <tr>
+              <td><a href="/shipping/order/{{ p.shopify_order_id }}">{{ p.order_name or p.shopify_order_id }}</a></td>
+              <td><span class="shipping-badge shipping-badge--new">Nuovo</span></td>
+              <td class="muted">—</td>
+              <td>{{ p.recipient_name or "" }}</td>
+              <td>{{ p.city or "" }}</td>
+              <td>{{ gls_zone_label(gls_shipping_zone(p.country)) if p.country else "—" }}</td>
+              <td><a href="/shipping/order/{{ p.shopify_order_id }}" class="bank-link-soft">Prepara</a></td>
+            </tr>
+            {% endfor %}
             {% if not to_ship_pending and not to_ship_labels %}
-            <tr><td colspan="7" class="muted">Nessun ordine da spedire.</td></tr>
+            <tr><td colspan="7" class="muted">{% if shipping_q %}Nessun ordine per «{{ shipping_q }}».{% else %}Nessun ordine da spedire.{% endif %}</td></tr>
             {% endif %}
           </tbody>
         </table>
       </div>
+      {% if not shipping_q and to_ship_pending|length >= pending_limit %}
+      <p class="muted">Mostrati i primi {{ pending_limit }} ordini nuovi (anno in header). Usa <strong>Cerca ordine</strong> per trovare un numero esatto.</p>
+      {% endif %}
       </section>
 
       <section id="panel-etichette-create" class="shipping-tab-panel shipping-zone shipping-zone--created" role="tabpanel" aria-labelledby="tab-etichette-create" data-tab="etichette-create" hidden>

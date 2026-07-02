@@ -9,9 +9,13 @@
     <label>Shopify CSV (opz.) <input type="file" name="shopify" accept=".csv,text/csv" /></label>
     <label>TikTok income .xlsx o CSV ordini (opz.) <input type="file" name="tiktok" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" /></label>
     <label>Klarna settlement CSV (opz.) <input type="file" name="klarna" accept=".csv,text/csv" /></label>
-    <label>Carta di credito Excel (opz.) <input type="file" name="credit_card" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label>
+    <label>Carta di credito CSV o Excel (opz.) <input type="file" name="credit_card" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label>
+    <label>GoodBarber ordini chiusi CSV (opz.) <input type="file" name="goodbarber" accept=".csv,text/csv" /></label>
+    <label>Stripe payouts CSV (opz.) <input type="file" name="stripe_payouts" accept=".csv,text/csv" /></label>
+    <p class="muted" style="margin:0;">Export GoodBarber: <code>export-ordersclosed-*.csv</code> dall'app mobile. Dopo l'import consulta <a href="/goodbarber">GoodBarber</a>.</p>
+    <p class="muted" style="margin:0;">Export Stripe Dashboard: <code>Stripe_all_payouts.csv</code>. Dopo l'import consulta <a href="/stripe-payouts">Stripe payouts</a> (riscontro banca).</p>
     <p class="muted" style="margin:0;">Export Klarna Merchant Portal: file <code>settlements.*.csv</code> (delimitatore <code>;</code>). Dopo l’import usa <a href="/browse/klarna_settlements">Klarna</a> → <strong>Riconcilia Klarna</strong>.</p>
-    <p class="muted" style="margin:0;">Export carta: file <code>ListaMovimentiCarta*.xlsx</code>. Dopo l’import consulta <a href="/browse/credit_card_transactions">Carta di credito</a>.</p>
+    <p class="muted" style="margin:0;">Export carta: preferisci il <strong>CSV</strong> (<code>ListaMovimentiCarta*.csv</code>) dal portale banca — l’Excel può alterare date (gg/mm) e troncare i centesimi. Dopo l’import consulta <a href="/browse/credit_card_transactions">Carta di credito</a>.</p>
     <label>Foglio ordini TikTok (.xlsx) <input type="text" name="order_sheet" value="Order details" class="bank-input-light" placeholder="es. Order details" autocomplete="off" /></label>
     <label>Foglio pagamenti TikTok (.xlsx) <input type="text" name="payments_sheet" value="Payments" class="bank-input-light" placeholder="es. Payments" autocomplete="off" /></label>
     <label>Colonna data pagamento (.xlsx) <input type="text" name="payments_date_column" value="Payment completion date" class="bank-input-light" style="min-width:22rem;" placeholder='es. Payment completion date' autocomplete="off" /></label>

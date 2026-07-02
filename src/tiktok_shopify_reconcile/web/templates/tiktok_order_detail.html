@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Ordine TikTok {{ display_label }} · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <p class="muted"><a href="/browse/tiktok_order_details">← Ordini TikTok</a></p>
+  <h1>Ordine TikTok {{ display_label }}</h1>
+  <p class="muted">ID TikTok: <code>{{ tiktok_order_id }}</code></p>
+  {% if shopify_links %}
+  <p>
+    Ordine Shopify:
+    {% for sid, label in shopify_links %}
+    <a href="/shopify/order/{{ sid }}" class="bank-link-soft">{{ label }}</a>{% if not loop.last %} · {% endif %}
+    {% endfor %}
+  </p>
+  {% endif %}
+  <p class="muted">
+    <a href="/browse/tiktok_payments?order_q={{ tiktok_order_id | urlencode }}" class="bank-link-soft">Pagamenti TikTok</a>
+  </p>
+  <h2>Dati ordine</h2>
+  <div style="overflow-x:auto;">
+  <table>
+    <thead><tr><th>Campo</th><th>Valore</th></tr></thead>
+    <tbody>
+      {% for k, v in order_fields %}
+      <tr><td>{{ k }}</td><td>{% if v is none %}{% else %}{{ v }}{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <h2>Righe articolo</h2>
+  {% if line_columns and line_rows %}
+  <div style="overflow-x:auto;">
+  <table>
+    <thead><tr>{% for c in line_columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for row in line_rows %}
+      <tr>{% for cell in row %}<td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">Nessuna riga articolo in archivio.</p>
+  {% endif %}
+  {% if payment_columns and payment_rows %}
+  <h2>Pagamenti</h2>
+  <div style="overflow-x:auto;">
+  <table>
+    <thead><tr>{% for c in payment_columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for row in payment_rows %}
+      <tr>{% for cell in row %}<td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

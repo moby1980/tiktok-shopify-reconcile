@@ -1,0 +1,25 @@
+<div class="pn-note-modal-inner">
+  <header class="pn-note-modal-header">
+    <h2 id="pn-note-modal-title" class="pn-note-modal-title">Nota PN {% if note.reg_pn %}<span class="pn-note-modal-reg">{{ note.reg_pn }}</span>{% endif %}</h2>
+    {% if note.resolved %}<span class="pn-note-modal-badge">Risolta</span>{% endif %}
+  </header>
+  <dl class="pn-note-modal-meta">
+    <div><dt>Data</dt><dd>{{ note.note_date_it or note.note_date or "—" }}</dd></div>
+    {% if note.amount_display %}<div><dt>Importo</dt><dd>{{ note.amount_display }} €</dd></div>{% endif %}
+    <div><dt>Estratto</dt><dd>{{ note.statement_label }}</dd></div>
+  </dl>
+  {% if note.notes %}
+  <div class="pn-note-modal-notes">
+    <h3>Note</h3>
+    <div class="pn-note-modal-notes-body">{{ note.notes }}</div>
+  </div>
+  {% endif %}
+  {% if note.has_attachment %}
+  <p class="pn-note-modal-attachment">
+    <a href="/note-pn/attachment/{{ note.id }}" target="_blank" rel="noopener">{{ note.attachment_original_name or "Allegato" }}</a>
+  </p>
+  {% endif %}
+  <p class="pn-note-modal-footer">
+    <a href="/note-pn/{{ note.id }}" target="_blank" rel="noopener" class="bank-link-soft">Modifica completa →</a>
+  </p>
+</div>

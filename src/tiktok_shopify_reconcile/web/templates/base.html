@@ -67,12 +67,115 @@
       border-radius: 6px;
     }
     .work-year-banner a { color: #0369a1; }
+    tr.pn-resume-row { background: #fef9c3 !important; }
+    .pn-bookmark-card .pn-bookmark-header { cursor: pointer; }
+    .pn-bookmark-card .pn-bookmark-header.is-expanded { cursor: pointer; }
+    .pn-bookmark-card .pn-bookmark-header.is-expanded .pn-bookmark-eye { display: none; }
     main { max-width: 1200px; margin: 0 auto; padding: 1.25rem; }
     .card { background: #fff; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1rem;
             box-shadow: 0 1px 3px rgba(0,0,0,.08); }
     table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
     th, td { border: 1px solid #ddd; padding: 0.35rem 0.5rem; text-align: left; vertical-align: top; }
     th { background: #f0f0f2; }
+    .tsr-col-toggle-th {
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+    .tsr-col-toggle-th:hover { background: #e2e8f0; }
+    .tsr-col-title-text { pointer-events: none; }
+    .tsr-col-toggle-th.is-col-collapsed {
+      position: relative;
+    }
+    .tsr-col-eye-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      width: 1.35rem;
+      height: 1.35rem;
+      padding: 0;
+      margin: 0 auto;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: #64748b;
+      cursor: pointer;
+      vertical-align: middle;
+    }
+    .tsr-col-eye-btn:hover,
+    .tsr-col-eye-btn:focus-visible {
+      background: #dbeafe;
+      color: #1d4ed8;
+      outline: none;
+    }
+    .tsr-col-eye-tip {
+      position: absolute;
+      left: 50%;
+      top: calc(100% + 6px);
+      transform: translateX(-50%);
+      z-index: 300;
+      min-width: max-content;
+      max-width: 14rem;
+      padding: 0.28rem 0.45rem;
+      border-radius: 6px;
+      background: #1e293b;
+      color: #f8fafc;
+      font-size: 0.72rem;
+      line-height: 1.25;
+      text-align: center;
+      white-space: normal;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.25);
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.12s ease, visibility 0.12s ease;
+    }
+    .tsr-col-eye-tip kbd {
+      display: inline-block;
+      margin-right: 0.2rem;
+      padding: 0.05rem 0.28rem;
+      border-radius: 3px;
+      background: #334155;
+      color: #e2e8f0;
+      font-size: 0.68rem;
+      font-family: inherit;
+      font-weight: 600;
+    }
+    .tsr-col-eye-btn:hover .tsr-col-eye-tip,
+    .tsr-col-eye-btn:focus-visible .tsr-col-eye-tip {
+      opacity: 1;
+      visibility: visible;
+    }
+    .tsr-col-eye-btn[hidden] { display: none !important; }
+    .tsr-col-title-text[hidden] { display: none !important; }
+    .tsr-col-toggle-table th.is-col-collapsed,
+    .tsr-col-toggle-table td.is-col-collapsed {
+      width: 1.75rem;
+      min-width: 1.75rem;
+      max-width: 1.75rem;
+      padding: 0.2rem 0.1rem;
+      text-align: center;
+      vertical-align: middle;
+      overflow: hidden;
+      box-sizing: border-box;
+    }
+    .tsr-col-toggle-table th.is-col-collapsed {
+      background: #e8ecf1;
+      cursor: default;
+      overflow: visible;
+    }
+    .tsr-col-toggle-table td.is-col-collapsed {
+      padding: 0;
+      border-color: #e8ecf1;
+      font-size: 0;
+      line-height: 0;
+      color: transparent;
+    }
+    .tsr-col-toggle-table td.is-col-collapsed > * {
+      display: none !important;
+    }
     .muted { color: #666; font-size: 0.9rem; }
     .ok { color: #0a6; }
     .err { color: #c12; }
@@ -312,6 +415,173 @@
       margin: 0;
       vertical-align: middle;
     }
+
+    /* Reg PN + icona nota (banca / carta / PayPal) */
+    .reg-pn-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.2rem;
+      min-width: 3.25rem;
+      max-width: 9rem;
+    }
+    .reg-pn-cell-main {
+      display: flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+    .bank-ref-col .reg-pn-cell .reg-pn-input {
+      flex: 0 0 auto;
+      width: 3rem;
+      max-width: 3.25rem;
+      min-width: 0;
+      padding: 0.35rem 0.3rem;
+    }
+    .reg-pn-cell .icon-action-btn {
+      flex-shrink: 0;
+      color: #b45309;
+      border-color: #fcd34d;
+      background: #fffbeb;
+    }
+    .reg-pn-cell .icon-action-btn:hover {
+      background: #fef3c7;
+      border-color: #f59e0b;
+      color: #92400e;
+    }
+    .reg-pn-suggest-btn {
+      color: #475569 !important;
+      border-color: #cbd5e1 !important;
+      background: #f8fafc !important;
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
+    .reg-pn-suggest-btn:hover {
+      background: #e0f2fe !important;
+      border-color: #7dd3fc !important;
+      color: #0369a1 !important;
+    }
+    .reg-pn-suggest-hint {
+      font-size: 0.72rem;
+      line-height: 1.35;
+      color: #94a3b8;
+      word-break: break-word;
+      display: flex;
+      flex-wrap: wrap;
+      column-gap: 0.1rem;
+      row-gap: 0.05rem;
+    }
+    .reg-pn-bonifico-hint {
+      font-size: 0.72rem;
+      line-height: 1.35;
+      color: #64748b;
+      word-break: break-word;
+      display: flex;
+      flex-wrap: wrap;
+      column-gap: 0.1rem;
+      row-gap: 0.05rem;
+      max-width: 9rem;
+    }
+    .reg-pn-suggest-part {
+      display: inline;
+    }
+    .js-regiva-suggest-part {
+      cursor: pointer;
+    }
+    .js-regiva-suggest-part:hover {
+      color: #0369a1;
+      text-decoration: underline;
+    }
+
+    /* Modale nota PN */
+    .pn-note-modal {
+      border: none;
+      border-radius: 10px;
+      padding: 0;
+      max-width: 34rem;
+      width: calc(100% - 2rem);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+    }
+    .pn-note-modal::backdrop {
+      background: rgba(15, 23, 42, 0.45);
+    }
+    .pn-note-modal-shell {
+      position: relative;
+    }
+    .pn-note-modal-close {
+      position: absolute;
+      top: 0.65rem;
+      right: 0.65rem;
+      z-index: 1;
+    }
+    .pn-note-modal-inner {
+      padding: 1rem 2.5rem 1rem 1.25rem;
+    }
+    .pn-note-modal-header {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.75rem;
+    }
+    .pn-note-modal-title {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 600;
+    }
+    .pn-note-modal-reg {
+      color: #0369a1;
+    }
+    .pn-note-modal-badge {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      padding: 0.15rem 0.45rem;
+      border-radius: 999px;
+      background: #dcfce7;
+      color: #166534;
+    }
+    .pn-note-modal-meta {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+      gap: 0.5rem 1rem;
+      margin: 0 0 0.75rem;
+    }
+    .pn-note-modal-meta dt {
+      margin: 0;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #64748b;
+    }
+    .pn-note-modal-meta dd {
+      margin: 0.1rem 0 0;
+      font-weight: 500;
+    }
+    .pn-note-modal-notes h3 {
+      margin: 0 0 0.35rem;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #64748b;
+    }
+    .pn-note-modal-notes-body {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.45;
+    }
+    .pn-note-modal-attachment {
+      margin: 0.75rem 0 0;
+      font-size: 0.9rem;
+    }
+    .pn-note-modal-footer {
+      margin: 1rem 0 0;
+      padding-top: 0.75rem;
+      border-top: 1px solid #e2e8f0;
+      font-size: 0.88rem;
+    }
+
     .tsr-unsaved-dialog {
       border: 1px solid #e5e7eb;
       border-radius: 10px;
@@ -358,6 +628,8 @@
     <a href="/browse/credit_card_transactions" title="Movimenti carta di credito">Carta</a>
     <span style="opacity:.45;">|</span>
     <a href="/receipts" title="Genera ricevute REGIVA PDF">Ricevute</a>
+    <a href="/goodbarber" title="Ordini app GoodBarber">GoodBarber</a>
+    <a href="/stripe-payouts" title="Payout Stripe verso banca">Stripe</a>
     <a href="/shipping" title="Etichette di spedizione GLS">Spedizioni</a>
     <a href="/note-pn" title="Prime note contabilità">Note PN</a>
     <a href="/attivita" title="Kanban attività e reminder">Attività</a>
@@ -389,12 +661,15 @@
   {% if work_year_filter_active %}
   <div class="work-year-banner">
     Filtro anno <strong>{{ work_year }}</strong>
-    ({{ work_year_from_date }} – {{ work_year_to_date }}) su browse, banca, PayPal, sync e ricevute.
+    ({{ work_year_from_date }} – {{ work_year_to_date }}) su browse, banca, PayPal, carta, sync e ricevute.
     <a href="?nocookie=1">Mostra tutti gli anni su questa pagina</a>
     · il <a href="/upload">caricamento file</a> non è filtrato.
   </div>
   {% endif %}
   <main>
+    {% if reconciliation_bookmark and ((request.url.path or '/') == '/' or (request.url.path or '').startswith('/browse/')) %}
+    <div id="pn-bookmark">{% include "reconciliation_bookmark.html" %}</div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
   <dialog id="tsr-unsaved-dialog" class="tsr-unsaved-dialog" aria-labelledby="tsr-unsaved-title">
@@ -433,6 +708,34 @@
             btn.disabled = true;
           });
         });
+      });
+    })();
+
+    (function () {
+      function applyRegivaSuggest(input, value) {
+        if (!input || !value) return;
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        input.focus();
+      }
+
+      document.addEventListener("click", function (e) {
+        var btn = e.target.closest(".reg-pn-suggest-btn");
+        if (btn) {
+          e.preventDefault();
+          var cell = btn.closest(".reg-pn-cell");
+          var input = cell && cell.querySelector(".reg-pn-input");
+          applyRegivaSuggest(input, btn.getAttribute("data-regiva-suggest") || "");
+          return;
+        }
+        var part = e.target.closest(".js-regiva-suggest-part");
+        if (part) {
+          e.preventDefault();
+          var cell2 = part.closest(".reg-pn-cell");
+          var input2 = cell2 && cell2.querySelector(".reg-pn-input");
+          applyRegivaSuggest(input2, part.getAttribute("data-regiva-value") || part.textContent.trim());
+        }
       });
     })();
 
@@ -487,8 +790,18 @@
 
       btnSave.addEventListener("click", function () {
         var form = firstDirtyForm();
+        var action = pending;
         closeDialog();
-        if (form) form.requestSubmit();
+        if (!form) return;
+        var nextInput = form.querySelector('input[name="next_url"]');
+        if (!nextInput) {
+          nextInput = document.createElement("input");
+          nextInput.type = "hidden";
+          nextInput.name = "next_url";
+          form.appendChild(nextInput);
+        }
+        nextInput.value = (action && action.type === "link") ? action.url : "";
+        form.requestSubmit();
       });
 
       btnDiscard.addEventListener("click", function () {
@@ -533,6 +846,293 @@
         e.stopPropagation();
         openDialog({ type: "form", form: form });
       }, true);
+    })();
+
+    (function () {
+      var STORAGE_PREFIX = "tsr-hidden-cols:";
+      var EYE_SVG = '<svg class="tsr-col-eye-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+
+      function tableKey(table) {
+        if (table.dataset.colTableId) return table.dataset.colTableId;
+        var card = table.closest(".card");
+        var h1 = card && card.querySelector("h1") ? card.querySelector("h1").textContent.trim() : "";
+        var panel = table.closest("[data-tab]");
+        var tab = panel ? panel.getAttribute("data-tab") || "" : "";
+        var scope = card || table.closest("main") || document.body;
+        var tables = Array.prototype.slice.call(scope.querySelectorAll("table"));
+        var idx = tables.indexOf(table);
+        return location.pathname + "|" + h1 + "|" + tab + "|" + idx;
+      }
+
+      function loadHidden(key) {
+        try {
+          var raw = localStorage.getItem(STORAGE_PREFIX + key);
+          if (!raw) return new Set();
+          var arr = JSON.parse(raw);
+          if (!Array.isArray(arr)) return new Set();
+          return new Set(arr.filter(function (n) { return Number.isInteger(n) && n >= 0; }));
+        } catch (e) {
+          return new Set();
+        }
+      }
+
+      function saveHidden(key, hidden) {
+        try {
+          localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(Array.from(hidden).sort(function (a, b) { return a - b; })));
+        } catch (e) { /* ignore quota */ }
+      }
+
+      function headerCells(table) {
+        var headRow = table.querySelector("thead tr");
+        return headRow ? Array.prototype.slice.call(headRow.children).filter(function (el) {
+          return el.tagName === "TH" || el.tagName === "TD";
+        }) : [];
+      }
+
+      function bodyRows(table) {
+        return Array.prototype.slice.call(table.querySelectorAll("tbody tr"));
+      }
+
+      function eyeTipHtml(label) {
+        var safe = String(label || "colonna").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        return '<span class="tsr-col-eye-tip" role="tooltip"><kbd>Alt</kbd> ' + safe + "</span>";
+      }
+
+      function eyeTitle(label) {
+        return "Alt+clic o clic per mostrare «" + label + "»";
+      }
+
+      function updateEyeButton(eye, label) {
+        if (!eye) return;
+        eye.title = eyeTitle(label);
+        eye.setAttribute("aria-label", "Mostra colonna " + label);
+        var tip = eye.querySelector(".tsr-col-eye-tip");
+        if (tip) {
+          var safe = String(label || "colonna").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          tip.innerHTML = "<kbd>Alt</kbd> " + safe;
+        }
+      }
+
+      function applyCollapsed(table, hidden, headers) {
+        headers.forEach(function (th, i) {
+          var collapsed = hidden.has(i);
+          var label = th.dataset.colLabel || "";
+          th.classList.toggle("is-col-collapsed", collapsed);
+          var title = th.querySelector(".tsr-col-title-text");
+          var eye = th.querySelector(".tsr-col-eye-btn");
+          if (title) title.hidden = collapsed;
+          if (eye) {
+            eye.hidden = !collapsed;
+            updateEyeButton(eye, label);
+          }
+          th.title = collapsed ? "" : "Clic per nascondere la colonna";
+        });
+        bodyRows(table).forEach(function (tr) {
+          Array.prototype.slice.call(tr.children).forEach(function (cell, i) {
+            cell.classList.toggle("is-col-collapsed", hidden.has(i));
+          });
+        });
+      }
+
+      function collapseColumn(table, index, hidden, headers) {
+        if (hidden.has(index)) return;
+        if (headers.length - hidden.size <= 1) return;
+        hidden.add(index);
+        saveHidden(table._tsrColKey, hidden);
+        applyCollapsed(table, hidden, headers);
+      }
+
+      function expandColumn(table, index, hidden, headers) {
+        if (!hidden.has(index)) return;
+        hidden.delete(index);
+        saveHidden(table._tsrColKey, hidden);
+        applyCollapsed(table, hidden, headers);
+      }
+
+      function prepareHeader(th, i) {
+        if (th.querySelector(".tsr-col-title-text")) return;
+        var label = (th.textContent || "").replace(/\s+/g, " ").trim();
+        th.dataset.colIndex = String(i);
+        th.dataset.colLabel = label;
+        th.classList.add("tsr-col-toggle-th");
+        th.innerHTML = "";
+        var titleSpan = document.createElement("span");
+        titleSpan.className = "tsr-col-title-text";
+        titleSpan.textContent = label;
+        th.appendChild(titleSpan);
+        var eyeBtn = document.createElement("button");
+        eyeBtn.type = "button";
+        eyeBtn.className = "tsr-col-eye-btn";
+        eyeBtn.hidden = true;
+        eyeBtn.tabIndex = 0;
+        eyeBtn.innerHTML = eyeTipHtml(label) + EYE_SVG;
+        updateEyeButton(eyeBtn, label);
+        th.appendChild(eyeBtn);
+      }
+
+      function bindEyeRestore(table, th, i, hidden, headers) {
+        var eye = th.querySelector(".tsr-col-eye-btn");
+        if (!eye || eye.dataset.boundRestore === "1") return;
+        eye.dataset.boundRestore = "1";
+        function restore(ev) {
+          if (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+          }
+          expandColumn(table, i, hidden, headers);
+        }
+        eye.addEventListener("click", restore);
+        eye.addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter" || ev.key === " ") {
+            restore(ev);
+          }
+        });
+      }
+
+      function initColToggle(table) {
+        if (table.dataset.colToggleInit === "1") return;
+        var headers = headerCells(table);
+        if (headers.length < 2) return;
+        table.dataset.colToggleInit = "1";
+        table.classList.add("tsr-col-toggle-table");
+        table._tsrColKey = tableKey(table);
+
+        var hidden = loadHidden(table._tsrColKey);
+        hidden.forEach(function (idx) {
+          if (idx < 0 || idx >= headers.length) hidden.delete(idx);
+        });
+        if (headers.length - hidden.size < 1) hidden.clear();
+
+        headers.forEach(function (th, i) {
+          prepareHeader(th, i);
+          bindEyeRestore(table, th, i, hidden, headers);
+          th.addEventListener("click", function (ev) {
+            if (ev.target.closest("a, input, select, textarea, label, .tsr-col-eye-btn")) return;
+            if (hidden.has(i)) {
+              if (ev.altKey) expandColumn(table, i, hidden, headers);
+              return;
+            }
+            collapseColumn(table, i, hidden, headers);
+          });
+        });
+
+        applyCollapsed(table, hidden, headers);
+      }
+
+      document.querySelectorAll("main table").forEach(function (table) {
+        if (table.closest("[data-no-col-toggle]")) return;
+        if (!table.querySelector("thead th")) return;
+        initColToggle(table);
+      });
+    })();
+  </script>
+  <script>
+    (function () {
+      var KEY = "tsr_pn_bookmark_collapsed";
+      function setExpanded(root, expanded) {
+        var body = root.querySelector("[data-pn-bookmark-body]");
+        var header = root.querySelector("[data-pn-bookmark-header]");
+        var eye = root.querySelector(".pn-bookmark-eye");
+        if (!body || !header) return;
+        body.hidden = !expanded;
+        header.classList.toggle("is-expanded", expanded);
+        header.title = expanded ? "Clic per nascondere il segnalibro" : "";
+        if (eye) {
+          eye.hidden = expanded;
+          eye.setAttribute("aria-expanded", expanded ? "true" : "false");
+        }
+        try {
+          localStorage.setItem(KEY, expanded ? "0" : "1");
+        } catch (e) {}
+      }
+      document.querySelectorAll("[data-pn-bookmark]").forEach(function (root) {
+        var body = root.querySelector("[data-pn-bookmark-body]");
+        var header = root.querySelector("[data-pn-bookmark-header]");
+        var eye = root.querySelector(".pn-bookmark-eye");
+        if (!body || !header) return;
+        var expanded = false;
+        try {
+          expanded = localStorage.getItem(KEY) === "0";
+        } catch (e) {}
+        if (window.location.hash === "#pn-bookmark") expanded = true;
+        setExpanded(root, expanded);
+        if (eye) {
+          eye.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            setExpanded(root, true);
+          });
+        }
+        header.addEventListener("click", function (ev) {
+          if (ev.target.closest("a, input, select, textarea, label, button, .tsr-col-eye-btn")) return;
+          setExpanded(root, body.hidden);
+        });
+        header.addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            setExpanded(root, body.hidden);
+          }
+        });
+        root.querySelectorAll(".js-pn-bookmark-expand").forEach(function (link) {
+          link.addEventListener("click", function () {
+            setExpanded(root, true);
+          });
+        });
+      });
+    })();
+  </script>
+  {% if resume_id is defined and resume_id %}
+  <script>
+    document.addEventListener("DOMContentLoaded", function () {
+      var el = document.getElementById("pn-row-{{ resume_id }}");
+      if (el) el.scrollIntoView({ block: "center" });
+    });
+  </script>
+  {% endif %}
+  <dialog id="pn-note-modal" class="pn-note-modal" aria-labelledby="pn-note-modal-title">
+    <div class="pn-note-modal-shell">
+      <button type="button" id="pn-note-modal-close" class="icon-action-btn pn-note-modal-close" aria-label="Chiudi">&times;</button>
+      <div id="pn-note-modal-body"></div>
+    </div>
+  </dialog>
+  <script>
+    (function () {
+      var dialog = document.getElementById("pn-note-modal");
+      var body = document.getElementById("pn-note-modal-body");
+      var closeBtn = document.getElementById("pn-note-modal-close");
+      if (!dialog || !body) return;
+      function closeModal() {
+        if (dialog.open) dialog.close();
+        body.innerHTML = "";
+      }
+      if (closeBtn) closeBtn.addEventListener("click", closeModal);
+      dialog.addEventListener("click", function (ev) {
+        if (ev.target === dialog) closeModal();
+      });
+      dialog.addEventListener("cancel", function (ev) {
+        ev.preventDefault();
+        closeModal();
+      });
+      document.addEventListener("click", function (ev) {
+        var btn = ev.target.closest(".js-pn-note-modal");
+        if (!btn) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        var id = btn.getAttribute("data-note-id");
+        if (!id) return;
+        body.innerHTML = "<p class=\"muted\">Caricamento…</p>";
+        if (!dialog.open) dialog.showModal();
+        fetch("/note-pn/" + encodeURIComponent(id) + "/modal")
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.text();
+          })
+          .then(function (html) {
+            body.innerHTML = html;
+          })
+          .catch(function () {
+            body.innerHTML = "<p class=\"err\">Errore caricamento nota.</p>";
+          });
+      });
     })();
   </script>
 </body>

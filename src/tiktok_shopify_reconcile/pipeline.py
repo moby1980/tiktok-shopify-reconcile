@@ -363,6 +363,64 @@ def _count_where(conn: sqlite3.Connection, table: str, where: str, params: tuple
     )
 
 
+_TIKTOK_ORDER_DATE_CANDIDATES: tuple[str, ...] = (
+    "recon_order_date",
+    "order_date",
+    "order_created_date",
+    "order_delivery_date",
+    "statement_date",
+    "created_time",
+)
+
+_TIKTOK_PAYMENT_DATE_CANDIDATES: tuple[str, ...] = (
+    "recon_payment_date",
+    "paid_time",
+    "created_time",
+    "payment_initiation_date",
+)
+
+
+def _pick_date_column_with_data(
+    conn: sqlite3.Connection,
+    table: str,
+    candidates: tuple[str, ...],
+) -> str | None:
+    cols = {r[1] for r in conn.execute(f"PRAGMA table_info({quote_ident(table)})").fetchall()}
+    t = quote_ident(table)
+    for col in candidates:
+        if col not in cols:
+            continue
+        q = quote_ident(col)
+        cur = conn.execute(
+            f"SELECT 1 FROM {t} "
+            f"WHERE {q} IS NOT NULL AND TRIM(CAST({q} AS TEXT)) != '' LIMIT 1"
+        )
+        if cur.fetchone():
+            return col
+    return None
+
+
+def _sql_normalized_date_expr(col: str) -> str:
+    q = quote_ident(col)
+    return (
+        f"substr(REPLACE(REPLACE(COALESCE(CAST({q} AS TEXT), ''), '/', '-'), '.', '-'), 1, 10)"
+    )
+
+
+def _count_table_for_year(
+    conn: sqlite3.Connection,
+    table: str,
+    candidates: tuple[str, ...],
+    from_d: str,
+    to_d: str,
+) -> int:
+    date_col = _pick_date_column_with_data(conn, table, candidates)
+    if date_col is None:
+        return _count_where(conn, table, "1=1", ())
+    expr = _sql_normalized_date_expr(date_col)
+    return _count_where(conn, table, f"{expr} >= ? AND {expr} <= ?", (from_d, to_d))
+
+
 def table_counts_for_year(db_path: Path, year: int) -> dict[str, int]:
     """Conteggi righe con data nell'anno di lavoro (per dashboard)."""
     from_d, to_d = f"{year:04d}-01-01", f"{year:04d}-12-31"
@@ -373,64 +431,65 @@ def table_counts_for_year(db_path: Path, year: int) -> dict[str, int]:
             "COALESCE(NULLIF(TRIM(order_date), ''), NULLIF(TRIM(paid_at), ''), "
             "NULLIF(TRIM(order_created_at), ''))"
         )
-        out["shopify_orders"] = _count_where(
-            conn,
-            "shopify_orders",
-            f"substr({date_expr}, 1, 10) >= ? AND substr({date_expr}, 1, 10) <= ?",
-            (from_d, to_d),
-        )
-        out["tiktok_order_details"] = _count_where(
-            conn,
-            "tiktok_order_details",
-            "substr(COALESCE(payment_complete_date, ''), 1, 10) >= ? "
-            "AND substr(COALESCE(payment_complete_date, ''), 1, 10) <= ?",
-            (from_d, to_d),
-        )
-        out["tiktok_payments"] = _count_where(
-            conn,
-            "tiktok_payments",
-            "substr(COALESCE(recon_payment_date, ''), 1, 10) >= ? "
-            "AND substr(COALESCE(recon_payment_date, ''), 1, 10) <= ?",
-            (from_d, to_d),
-        )
-        out["shopify_payments"] = _count_where(
-            conn,
-            "shopify_payments",
-            "substr(COALESCE(recon_payout_date, ''), 1, 10) >= ? "
-            "AND substr(COALESCE(recon_payout_date, ''), 1, 10) <= ?",
-            (from_d, to_d),
-        )
-        out["bank_transactions"] = _count_where(
-            conn,
-            "bank_transactions",
-            "substr(booking_date, 1, 10) >= ? AND substr(booking_date, 1, 10) <= ?",
-            (from_d, to_d),
-        )
-        out["paypal_transactions"] = _count_where(
-            conn,
-            "paypal_transactions",
-            "substr(booking_date, 1, 10) >= ? AND substr(booking_date, 1, 10) <= ?",
-            (from_d, to_d),
-        )
-        out["credit_card_transactions"] = _count_where(
-            conn,
-            "credit_card_transactions",
-            "substr(COALESCE(booking_date, operation_date), 1, 10) >= ? "
-            "AND substr(COALESCE(booking_date, operation_date), 1, 10) <= ?",
-            (from_d, to_d),
-        )
-        out["klarna_settlements"] = _count_where(
-            conn,
-            "klarna_settlements",
-            "substr(payout_date, 1, 10) >= ? AND substr(payout_date, 1, 10) <= ?",
-            (from_d, to_d),
-        )
-        out["receipts"] = _count_where(
-            conn,
-            "receipts",
-            "regiva_year = ?",
-            (year,),
-        )
+        specs: list[tuple[str, str, tuple | None, tuple[str, ...] | None]] = [
+            (
+                "shopify_orders",
+                f"substr({date_expr}, 1, 10) >= ? AND substr({date_expr}, 1, 10) <= ?",
+                (from_d, to_d),
+                None,
+            ),
+            ("tiktok_order_details", "", None, _TIKTOK_ORDER_DATE_CANDIDATES),
+            ("tiktok_payments", "", None, _TIKTOK_PAYMENT_DATE_CANDIDATES),
+            (
+                "shopify_payments",
+                "substr(COALESCE(recon_payout_date, ''), 1, 10) >= ? "
+                "AND substr(COALESCE(recon_payout_date, ''), 1, 10) <= ?",
+                (from_d, to_d),
+                None,
+            ),
+            (
+                "bank_transactions",
+                "substr(booking_date, 1, 10) >= ? AND substr(booking_date, 1, 10) <= ?",
+                (from_d, to_d),
+                None,
+            ),
+            (
+                "paypal_transactions",
+                "substr(booking_date, 1, 10) >= ? AND substr(booking_date, 1, 10) <= ?",
+                (from_d, to_d),
+                None,
+            ),
+            (
+                "credit_card_transactions",
+                "substr(COALESCE(booking_date, operation_date), 1, 10) >= ? "
+                "AND substr(COALESCE(booking_date, operation_date), 1, 10) <= ?",
+                (from_d, to_d),
+                None,
+            ),
+            (
+                "klarna_settlements",
+                "substr(payout_date, 1, 10) >= ? AND substr(payout_date, 1, 10) <= ?",
+                (from_d, to_d),
+                None,
+            ),
+            ("receipts", "regiva_year = ?", (year,), None),
+            (
+                "goodbarber_orders",
+                "substr(order_date, 1, 10) >= ? AND substr(order_date, 1, 10) <= ?",
+                (from_d, to_d),
+                None,
+            ),
+        ]
+        for table, where, params, date_candidates in specs:
+            try:
+                if date_candidates is not None:
+                    out[table] = _count_table_for_year(
+                        conn, table, date_candidates, from_d, to_d
+                    )
+                else:
+                    out[table] = _count_where(conn, table, where, params or ())
+            except Exception:
+                out[table] = 0
     finally:
         conn.close()
     return out
@@ -454,6 +513,7 @@ def table_counts(db_path: Path) -> dict[str, int]:
             "klarna_orders",
             "receipts",
             "reconciliation_matches",
+            "goodbarber_orders",
         ):
             cur = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name=?",

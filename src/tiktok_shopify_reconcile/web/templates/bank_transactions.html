@@ -25,6 +25,10 @@
         <input type="hidden" name="next_url" value="{{ bank_return_url }}" />
         <button type="submit" class="bank-btn-soft">Riconcilia banca</button>
       </form>
+      <form method="post" action="/bank/apply-regiva" class="js-wait-form" data-wait-message="Ripristino ordini…" style="margin:0;">
+        <input type="hidden" name="next_url" value="{{ bank_return_url }}" />
+        <button type="submit" class="bank-btn-soft">Ripristina ordini</button>
+      </form>
       <button type="submit" form="bank-refs-form" class="bank-btn-soft">Salva reg PN</button>
     </div>
   </div>
@@ -33,6 +37,12 @@
   {% endif %}
   {% if bank_match_err %}
   <p class="err">Errore riconciliazione TikTok/Banca: {{ bank_match_err }}</p>
+  {% endif %}
+  {% if bank_regiva_msg %}
+  <p class="ok">{{ bank_regiva_msg }}</p>
+  {% endif %}
+  {% if bank_regiva_err %}
+  <p class="err">Errore reg PN: {{ bank_regiva_err }}</p>
   {% endif %}
 
   <form id="bank-refs-form" method="post" action="/bank/update-refs-bulk" class="js-wait-form js-unsaved-guard" data-wait-message="Salvataggio reg PN…">
@@ -71,7 +81,7 @@
         </thead>
         <tbody>
         {% for row in rows %}
-          <tr>
+          <tr id="pn-row-{{ row.id }}"{% if resume_id is defined and resume_id == row.id %} class="pn-resume-row"{% endif %}>
             <td style="width:56px; white-space:nowrap;">{{ row.progressivo }}</td>
             <td>{{ row.data_contabile }}</td>
             <td>{{ row.data_valuta }}</td>
@@ -93,7 +103,7 @@
               {% endif %}
             </td>
             <td class="bank-ref-col">
-              <input type="text" name="regiva_{{ row.id }}" value="{{ row.reg_iva }}" class="bank-input-light" autocomplete="off" />
+              {% include "reg_pn_cell.html" %}
             </td>
           </tr>
         {% else %}

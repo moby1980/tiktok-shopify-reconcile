@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}Conferma invio GLS · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <p class="muted"><a href="{{ back_url }}">← Indietro</a> · <a href="/shipping">Spedizioni</a></p>
+  <h1>{% if batch %}Conferma invio batch a GLS{% else %}Conferma invio a GLS{% endif %}</h1>
+  <p class="muted">
+    Controlla i dati che verranno inviati a <strong>GLS Label Service (AddParcel)</strong>.
+    La password cliente non è mostrata; nel XML sotto è mascherata.
+  </p>
+
+  {% for preview in previews %}
+  <section class="gls-preview-card{% if preview.error %} gls-preview-card--err{% endif %}">
+    <h2>{{ preview.order_name or preview.shopify_order_id }}</h2>
+    <p class="muted" style="margin-top:0;">
+      Zona: <strong>{{ preview.zone_label }}</strong>
+      · Colli: <strong>{{ preview.colli }}</strong>
+      {% if preview.colli|int > 1 %} ({{ preview.colli }} richieste AddParcel){% endif %}
+    </p>
+    {% if preview.error %}
+    <p class="err">{{ preview.error }}</p>
+    {% endif %}
+    <div style="overflow-x:auto;">
+      <table class="gls-preview-table">
+        <tbody>
+          {% for field in preview.fields %}
+          <tr>
+            <th scope="row">{{ field.label }}</th>
+            <td>{{ field.value }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if preview.xml_preview %}
+    <details class="gls-xml-details">
+      <summary>XML AddParcel (anteprima)</summary>
+      <pre class="gls-xml-pre">{{ preview.xml_preview }}</pre>
+    </details>
+    {% endif %}
+  </section>
+  {% endfor %}
+
+  {% set blocked = previews | selectattr('error') | list | length > 0 %}
+  <form method="post" action="{{ confirm_action }}" class="js-wait-form" data-wait-message="Invio a GLS in corso…" style="margin-top:1.25rem;">
+    <div class="bank-toolbar">
+      {% if blocked %}
+      <p class="err" style="margin:0;">Correggi gli errori sopra prima di inviare a GLS.</p>
+      {% else %}
+      <button type="submit" class="bank-btn-soft gls-action-btn" onclick="return confirm('Confermi l\'invio {% if batch %}di {{ previews|length }} etichette{% else %}di questa etichetta{% endif %} a GLS?');">
+        Conferma invio a GLS
+      </button>
+      {% endif %}
+      <a href="{{ back_url }}" class="bank-link-soft">Annulla</a>
+    </div>
+  </form>
+</div>
+<style>
+  .gls-preview-card {
+    margin: 1rem 0;
+    padding: 1rem 1.1rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #f8fafc;
+  }
+  .gls-preview-card--err {
+    border-color: #fecaca;
+    background: #fef2f2;
+  }
+  .gls-preview-card h2 {
+    margin: 0 0 0.35rem;
+    font-size: 1.15rem;
+  }
+  .gls-preview-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 0.75rem;
+    font-size: 0.92rem;
+  }
+  .gls-preview-table th {
+    text-align: left;
+    vertical-align: top;
+    width: 38%;
+    padding: 0.35rem 0.75rem 0.35rem 0;
+    color: #475569;
+    font-weight: 600;
+  }
+  .gls-preview-table td {
+    padding: 0.35rem 0;
+    word-break: break-word;
+  }
+  .gls-xml-details {
+    margin-top: 0.85rem;
+  }
+  .gls-xml-details summary {
+    cursor: pointer;
+    color: #0369a1;
+    font-size: 0.9rem;
+  }
+  .gls-xml-pre {
+    margin: 0.5rem 0 0;
+    padding: 0.75rem;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 8px;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    overflow-x: auto;
+    max-height: 420px;
+  }
+  .gls-action-btn {
+    font-weight: 600;
+    background: #059669 !important;
+    border-color: #047857 !important;
+    color: #fff !important;
+  }
+</style>
+{% endblock %}

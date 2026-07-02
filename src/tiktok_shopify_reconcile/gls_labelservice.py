@@ -179,11 +179,9 @@ def _normalize_phone(phone: str | None) -> str:
 
 
 def enrich_row_for_gls(row: dict[str, object]) -> dict[str, object]:
-    """Completa campi obbligatori Parcel (CEE/extra-CEE) da env e dati ordine."""
+    """Completa campi Parcel (telefono, CEE/extra-CEE) da env e dati ordine."""
     out = dict(row)
     zone = _shipping_zone(out)
-    if zone == "national":
-        return out
 
     def _env(key: str, default: str = "") -> str:
         return (os.environ.get(key) or default).strip()
@@ -196,6 +194,8 @@ def enrich_row_for_gls(row: dict[str, object]) -> dict[str, object]:
             out["recipient_phone"] = phone
     if not out.get("recipient_phone"):
         out["recipient_phone"] = _env("GLS_RECIPIENT_PHONE")
+    if zone == "national":
+        return out
     if not out.get("persona_riferimento"):
         out["persona_riferimento"] = _env(
             "GLS_PERSONA_RIFERIMENTO", DEFAULT_GLS_PERSONA_RIFERIMENTO
@@ -422,6 +422,12 @@ def _parcel_xml_parts(
 
     if email:
         parts.append(f"<Email>{_xml_escape(email)}</Email>")
+    phone = _normalize_phone(_s("recipient_phone"))
+    if phone:
+        if international:
+            pass  # già inviato come TelefonoDestinatario
+        else:
+            parts.append(f"<Cellulare1>{_xml_escape(phone)}</Cellulare1>")
     parts.append("</Parcel>")
     return parts
 
@@ -485,6 +491,152 @@ def build_add_parcel_xml(
 
     body = "".join(header) + "".join(parcels)
     return '<?xml version="1.0" encoding="UTF-8"?><Info>' + body + "</Info>"
+
+
+def _redact_gls_secrets(xml: str) -> str:
+    return re.sub(
+        r"(<PasswordClienteGls>)(.*?)(</PasswordClienteGls>)",
+        r"\1********\3",
+        xml,
+        flags=re.DOTALL,
+    )
+
+
+def _format_gls_xml_preview(xml: str) -> str:
+    redacted = _redact_gls_secrets(xml)
+    try:
+        import xml.dom.minidom
+
+        dom = xml.dom.minidom.parseString(redacted)
+        pretty = dom.toprettyxml(indent="  ")
+        lines = [ln for ln in pretty.splitlines() if ln.strip()]
+        return "\n".join(lines)
+    except Exception:
+        return redacted
+
+
+def _preview_field(label: str, value: object) -> dict[str, str]:
+    return {"label": label, "value": "" if value is None else str(value).strip()}
+
+
+def build_gls_send_preview(
+    row: dict[str, object],
+    config: GlsLabelServiceConfig | None = None,
+    *,
+    conn: sqlite3.Connection | None = None,
+) -> dict[str, object]:
+    """Anteprima leggibile del payload MU162 ``AddParcel`` (senza inviare a GLS)."""
+    from tiktok_shopify_reconcile.shipping import (
+        GLS_ZONE_EXTRA_CEE,
+        GLS_ZONE_NATIONAL,
+        enrich_shipping_row_from_order,
+        gls_country_code_for_provincia,
+        gls_zone_label,
+    )
+
+    config = config or gls_labelservice_config_from_env()
+    work_row = dict(row)
+    if conn is not None:
+        work_row = enrich_shipping_row_from_order(conn, work_row)
+    enriched = enrich_row_for_gls(work_row)
+    zone = _shipping_zone(enriched)
+
+    def _s(key: str) -> str:
+        return str(enriched.get(key) or "").strip()
+
+    error: str | None = None
+    xml_preview: str | None = None
+    try:
+        _validate_gls_row(enriched, zone)
+        xml_preview = _format_gls_xml_preview(build_add_parcel_xml(enriched, config))
+    except ValueError as exc:
+        error = str(exc)
+
+    try:
+        colli = max(1, int(str(enriched.get("colli") or 1)))
+    except ValueError:
+        colli = 1
+
+    international = zone != GLS_ZONE_NATIONAL
+    country_code = gls_country_code_for_provincia(_s("country"), _s("province"))
+    try:
+        peso = float(str(enriched.get("peso_reale_kg") or "1").replace(",", "."))
+    except ValueError:
+        peso = 1.0
+    try:
+        peso_vol = float(str(enriched.get("peso_volume") or peso).replace(",", "."))
+    except ValueError:
+        peso_vol = peso
+
+    fields: list[dict[str, str]] = [
+        _preview_field("Metodo GLS", "AddParcel (Label Service MU162)"),
+        _preview_field("Sede GLS", config.sede),
+        _preview_field("Codice cliente", config.codice_cliente),
+        _preview_field("Codice contratto", config.codice_contratto),
+        _preview_field("Tipo porto", config.tipo_porto),
+        _preview_field("Zona spedizione", gls_zone_label(zone)),
+        _preview_field(
+            "Tipo spedizione GLS",
+            "N (nazionale)" if zone == GLS_ZONE_NATIONAL else "P (Parcel internazionale)",
+        ),
+        _preview_field("Ordine / BDA", _s("bda_ddt") or _s("order_name")),
+        _preview_field("Riferimento cliente", (_s("bda_ddt") or _s("order_name"))[:600]),
+        _preview_field("Destinatario", _s("recipient_name")),
+        _preview_field("Indirizzo", _s("address")),
+        _preview_field("Città", _s("city")),
+        _preview_field(
+            "CAP",
+            _normalize_zip(_s("zip"), international=international),
+        ),
+        _preview_field(
+            "Provincia / paese ISO",
+            country_code if international else _normalize_province(_s("province"), international=False),
+        ),
+        _preview_field("Paese (origine dati)", _s("country")),
+        _preview_field("Email", _s("recipient_email")),
+        _preview_field("Telefono", _normalize_phone(_s("recipient_phone"))),
+        _preview_field("Colli", colli),
+        _preview_field("Peso reale (kg)", _format_weight_kg(peso)),
+        _preview_field("Peso volume (kg)", _format_weight_kg(peso_vol)),
+        _preview_field("Note spedizione", _s("note")[:40]),
+    ]
+    if international:
+        fields.extend(
+            [
+                _preview_field("Persona di riferimento", _s("persona_riferimento")[:50]),
+                _preview_field(
+                    "Valore dichiarato (€)",
+                    _format_euro(float(str(enriched["declared_value"]).replace(",", ".")))
+                    if enriched.get("declared_value") is not None
+                    else "",
+                ),
+                _preview_field("Contenuto", _s("contenuto")[:30]),
+                _preview_field("Incoterm", _s("incoterm")),
+                _preview_field("Note Incoterm", _s("note_incoterm")[:100]),
+            ]
+        )
+    if zone == GLS_ZONE_EXTRA_CEE:
+        fields.extend(
+            [
+                _preview_field("Categoria merceologica", _s("categoria_merceologica")),
+                _preview_field("Fattura doganale", _s("customs_invoice")[:20]),
+                _preview_field("Data fattura doganale", _format_date_aammgg(enriched.get("customs_invoice_date"))),
+                _preview_field("Pezzi dichiarati", enriched.get("declared_pieces") or colli),
+                _preview_field("Nazione origine merce", _s("nazione_origine")),
+            ]
+        )
+
+    return {
+        "shipping_id": enriched.get("id") or row.get("id"),
+        "shopify_order_id": enriched.get("shopify_order_id") or row.get("shopify_order_id"),
+        "order_name": _s("order_name") or _s("bda_ddt"),
+        "zone": zone,
+        "zone_label": gls_zone_label(zone),
+        "colli": colli,
+        "fields": [f for f in fields if f["value"]],
+        "xml_preview": xml_preview,
+        "error": error,
+    }
 
 
 def build_close_work_day_xml(

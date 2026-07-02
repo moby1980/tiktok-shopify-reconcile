@@ -219,16 +219,13 @@ def _shopify_order_labels_from_payout_ids(
 
 
 def _backfill_shopify_labels_for_payout_matches(conn: sqlite3.Connection) -> int:
-    """Imposta ``shopify_order_labels`` sulle righe SP già abbinate senza etichette."""
+    """Allinea ``shopify_order_labels`` agli ordini presenti nel payout SP:."""
     cur = conn.execute(
         """
-        SELECT id, reconcile_ref, shopify_payout_ids
+        SELECT id, reconcile_ref, shopify_payout_ids, shopify_order_labels
         FROM bank_transactions
-        WHERE (
-          reconcile_ref LIKE 'SP:%'
-          OR (shopify_payout_ids IS NOT NULL AND TRIM(shopify_payout_ids) != '')
-        )
-        AND (shopify_order_labels IS NULL OR TRIM(shopify_order_labels) = '')
+        WHERE reconcile_ref LIKE 'SP:%'
+           OR (shopify_payout_ids IS NOT NULL AND TRIM(shopify_payout_ids) != '')
         """
     )
     updated = 0
@@ -239,6 +236,13 @@ def _backfill_shopify_labels_for_payout_matches(conn: sqlite3.Connection) -> int
         )
         labels = _shopify_order_labels_from_payout_ids(conn, payout_ids)
         if not labels:
+            continue
+        stored = str(row[3] or "").strip()
+        if stored == labels:
+            continue
+        stored_parts = {p.strip() for p in stored.split("|") if p.strip()} if stored else set()
+        payout_parts = {p.strip() for p in labels.split("|") if p.strip()}
+        if stored and stored_parts >= payout_parts:
             continue
         conn.execute(
             "UPDATE bank_transactions SET shopify_order_labels = ? WHERE id = ?",
@@ -377,6 +381,95 @@ def _match_shopify_payout_hits(
         ):
             hits.append((pid, pamt, status))
     return hits
+
+
+def _dedupe_shopify_payout_assignments(conn: sqlite3.Connection) -> int:
+    """Un payout Shopify non può alimentare più righe banca: resta il match migliore."""
+    rows = conn.execute(
+        """
+        SELECT id, credit, shopify_payout_ids, reconcile_ref
+        FROM bank_transactions
+        WHERE shopify_payout_ids IS NOT NULL AND TRIM(shopify_payout_ids) != ''
+        """
+    ).fetchall()
+    payout_to_banks: dict[str, list[tuple[int, float, str]]] = defaultdict(list)
+    for bank_id, credit, payout_col, ref in rows:
+        try:
+            cr = float(credit or 0)
+        except (TypeError, ValueError):
+            cr = 0.0
+        for pid in parse_shopify_payout_ids(shopify_payout_ids=payout_col):
+            payout_to_banks[pid].append((int(bank_id), cr, str(ref or "")))
+
+    cleared = 0
+    for pid, banks in payout_to_banks.items():
+        if len(banks) <= 1:
+            continue
+        pamt_row = conn.execute(
+            "SELECT recon_payout_amount FROM shopify_payments WHERE shopify_payout_id = ?",
+            (pid,),
+        ).fetchone()
+        if not pamt_row:
+            continue
+        try:
+            pamt = float(pamt_row[0])
+        except (TypeError, ValueError):
+            continue
+
+        def _rank(item: tuple[int, float, str]) -> tuple[int, int, float, int]:
+            bank_id, credit, ref = item
+            exact = abs(credit - pamt) <= 0.02
+            sp_ref = (ref or "").upper().startswith("SP:")
+            return (0 if exact else 1, 0 if sp_ref else 1, abs(credit - pamt), bank_id)
+
+        banks.sort(key=_rank)
+        for bank_id, _, ref in banks[1:]:
+            row = conn.execute(
+                """
+                SELECT shopify_payout_ids, reconcile_ref
+                FROM bank_transactions WHERE id = ?
+                """,
+                (bank_id,),
+            ).fetchone()
+            if not row:
+                continue
+            remaining = [
+                p
+                for p in parse_shopify_payout_ids(
+                    reconcile_ref=row[1],
+                    shopify_payout_ids=row[0],
+                )
+                if p != pid
+            ]
+            new_col = "|".join(remaining) if remaining else None
+            ref_s = str(row[1] or "").strip()
+            ref_u = ref_s.upper()
+            new_ref = ref_s
+            if ref_u == f"SP:{pid}" or ref_u == f"SP:{pid.upper()}":
+                new_ref = None
+            elif "|SP:" in ref_u or ref_u.startswith("SP:"):
+                parts = [p for p in ref_s.split("|") if p.strip().upper() != f"SP:{pid}"]
+                new_ref = "|".join(parts) if parts else None
+            labels = None
+            if new_ref and new_ref.upper().startswith("SH:"):
+                sh_ids = [
+                    int(p[3:])
+                    for p in new_ref.split("|")
+                    if p.strip().upper().startswith("SH:") and p[3:].isdigit()
+                ]
+                labels = _shopify_order_labels_text(conn, sh_ids)
+            conn.execute(
+                """
+                UPDATE bank_transactions
+                SET shopify_payout_ids = ?,
+                    reconcile_ref = COALESCE(?, reconcile_ref),
+                    shopify_order_labels = ?
+                WHERE id = ?
+                """,
+                (new_col, new_ref, labels, bank_id),
+            )
+            cleared += 1
+    return cleared
 
 
 def run_bank_payment_match(
@@ -553,7 +646,8 @@ def run_bank_payment_match(
                     conn.execute(
                         """
                         UPDATE bank_transactions
-                        SET shopify_payout_ids = ?, shopify_order_labels = COALESCE(?, shopify_order_labels)
+                        SET shopify_payout_ids = ?, shopify_order_labels = COALESCE(?, shopify_order_labels),
+                            tiktok_fee_amount = NULL, tiktok_payment_ids = NULL
                         WHERE id = ?
                         """,
                         (payout_ids_text, sp_order_labels, bank_id),
@@ -615,7 +709,7 @@ def run_bank_payment_match(
                         """
                         UPDATE bank_transactions
                         SET reconcile_ref = ?, tiktok_fee_amount = ?, tiktok_payment_ids = ?,
-                            shopify_order_labels = NULL
+                            shopify_order_labels = NULL, shopify_payout_ids = NULL
                         WHERE id = ?
                         """,
                         (ref_tt, bank_fee_amount, bank_payment_ids, bank_id),
@@ -625,7 +719,7 @@ def run_bank_payment_match(
                         """
                         UPDATE bank_transactions
                         SET tiktok_fee_amount = ?, tiktok_payment_ids = ?,
-                            shopify_order_labels = NULL
+                            shopify_order_labels = NULL, shopify_payout_ids = NULL
                         WHERE id = ?
                         """,
                         (bank_fee_amount, bank_payment_ids, bank_id),
@@ -651,7 +745,7 @@ def run_bank_payment_match(
                     """
                     UPDATE bank_transactions
                     SET reconcile_ref = ?, tiktok_fee_amount = ?, tiktok_payment_ids = ?,
-                        shopify_order_labels = ?
+                        shopify_order_labels = ?, shopify_payout_ids = NULL
                     WHERE id = ?
                     """,
                     (ref_value, bank_fee_amount, bank_payment_ids, shopify_labels_text, bank_id),
@@ -660,7 +754,8 @@ def run_bank_payment_match(
                 conn.execute(
                     """
                     UPDATE bank_transactions
-                    SET tiktok_fee_amount = ?, tiktok_payment_ids = ?, shopify_order_labels = ?
+                    SET tiktok_fee_amount = ?, tiktok_payment_ids = ?, shopify_order_labels = ?,
+                        shopify_payout_ids = NULL
                     WHERE id = ?
                     """,
                     (bank_fee_amount, bank_payment_ids, shopify_labels_text, bank_id),
@@ -784,6 +879,12 @@ def run_bank_payment_match(
                 )
 
         _backfill_shopify_labels_for_payout_matches(conn)
+        _dedupe_shopify_payout_assignments(conn)
+        from tiktok_shopify_reconcile.receipt_archive_import import (
+            backfill_bank_regiva_from_index,
+        )
+
+        backfill_bank_regiva_from_index(conn)
         rebuild_reconciliation_detail_view(conn)
         conn.commit()
     finally:

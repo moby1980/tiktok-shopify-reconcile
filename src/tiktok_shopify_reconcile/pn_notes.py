@@ -46,8 +46,31 @@ def _normalize_date(value: str | None) -> str | None:
     if not s:
         return None
     if len(s) >= 10 and s[4] == "-" and s[7] == "-":
-        return s[:10]
+        year = int(s[:4])
+        # Corregge typo browser/campo data (es. 0025-04-28 → 2025-04-28).
+        if 0 < year < 100:
+            year = 2000 + year
+        if year < 2000 or year > 2099:
+            raise ValueError(f"Anno data non valido: {s[:4]} (usa formato AAAA-MM-GG).")
+        return f"{year:04d}-{s[5:10]}"
     return None
+
+
+def repair_pn_note_typo_years(conn: sqlite3.Connection) -> int:
+    """Corregge date salvate con anno typo (es. 0025 → 2025)."""
+    fixed = 0
+    rows = conn.execute(
+        "SELECT id, note_date FROM pn_notes WHERE note_date GLOB '00[0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
+    ).fetchall()
+    for note_id, note_date in rows:
+        nd = _normalize_date(str(note_date))
+        if nd and nd != str(note_date)[:10]:
+            conn.execute(
+                "UPDATE pn_notes SET note_date = ?, updated_at = ? WHERE id = ?",
+                (nd, _now_iso(), int(note_id)),
+            )
+            fixed += 1
+    return fixed
 
 
 def _normalize_source(value: str | None) -> str | None:
@@ -257,6 +280,33 @@ def pn_note_attachment_path(storage_root: Path, row: dict[str, Any]) -> Path | N
     if not stored:
         return None
     return pn_notes_dir(storage_root, int(row["id"])) / str(stored)
+
+
+def pn_note_ids_by_reg(
+    conn: sqlite3.Connection,
+    reg_values: list[str] | tuple[str, ...],
+) -> dict[str, int]:
+    """Mappa reg_pn → id nota (priorità: da fare, data più recente)."""
+    ensure_extended_schema(conn)
+    regs = sorted({str(v).strip() for v in reg_values if str(v or "").strip()})
+    if not regs:
+        return {}
+    placeholders = ",".join("?" * len(regs))
+    rows = conn.execute(
+        f"""
+        SELECT id, TRIM(reg_pn) AS reg_pn
+        FROM pn_notes
+        WHERE TRIM(COALESCE(reg_pn, '')) IN ({placeholders})
+        ORDER BY resolved ASC, note_date DESC, id DESC
+        """,
+        regs,
+    ).fetchall()
+    out: dict[str, int] = {}
+    for note_id, reg in rows:
+        key = str(reg or "").strip()
+        if key and key not in out:
+            out[key] = int(note_id)
+    return out
 
 
 def list_pn_notes(

@@ -635,6 +635,65 @@ def create_receipts_batch(
     return ok, err
 
 
+def shopify_order_ids_with_stale_receipts(
+    conn: sqlite3.Connection,
+    shopify_order_ids: set[int] | list[int],
+    *,
+    tolerance: float = 0.05,
+) -> list[int]:
+    """Ordini con ricevuta il cui totale non coincide più con total_sales Shopify."""
+    ids = sorted({int(x) for x in shopify_order_ids})
+    if not ids:
+        return []
+    placeholders = ",".join("?" * len(ids))
+    rows = conn.execute(
+        f"""
+        SELECT r.shopify_order_id
+        FROM receipts r
+        JOIN shopify_orders s ON s.shopify_order_id = r.shopify_order_id
+        WHERE r.shopify_order_id IN ({placeholders})
+          AND s.total_sales IS NOT NULL
+          AND (
+            r.total_gross IS NULL
+            OR ABS(r.total_gross - s.total_sales) > ?
+          )
+        ORDER BY r.shopify_order_id
+        """,
+        (*ids, tolerance),
+    ).fetchall()
+    return [int(r[0]) for r in rows]
+
+
+def regenerate_receipts_after_order_sync(
+    *,
+    db_path: Path,
+    shopify_order_ids: set[int] | list[int],
+    data_dir: Path | None = None,
+    tolerance: float = 0.05,
+) -> tuple[int, list[tuple[int, str]]]:
+    """Rigenera PDF ricevute il cui totale non coincide più con l'ordine aggiornato."""
+    if not shopify_order_ids:
+        return 0, []
+    conn = sqlite3.connect(db_path)
+    try:
+        ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
+        stale = shopify_order_ids_with_stale_receipts(
+            conn, shopify_order_ids, tolerance=tolerance
+        )
+    finally:
+        conn.close()
+    if not stale:
+        return 0, []
+    ok, err = create_receipts_batch(
+        db_path=db_path,
+        shopify_order_ids=stale,
+        data_dir=data_dir,
+        force_regenerate=True,
+    )
+    return len(ok), err
+
+
 def generate_missing_receipts_for_year(
     *,
     db_path: Path,

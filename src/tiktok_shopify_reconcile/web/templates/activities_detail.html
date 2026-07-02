@@ -18,6 +18,8 @@
   <form method="post" action="/attivita/{{ activity.id }}/update" class="bank-toolbar activity-edit-form js-unsaved-guard">
     <label for="act_edit_title">Titolo</label>
     <input id="act_edit_title" type="text" name="title" value="{{ activity.title }}" required maxlength="300" class="bank-input-light" style="min-width:16rem;" />
+    <label for="act_edit_description" class="activity-description-label">Descrizione</label>
+    <textarea id="act_edit_description" name="description" rows="5" maxlength="5000" class="bank-input-light activity-description-input" placeholder="Contesto, dettagli, passi da seguire…">{{ activity.description or '' }}</textarea>
     <label for="act_edit_priority">Priorità</label>
     <select id="act_edit_priority" name="priority" class="bank-input-light">
       <option value="alta" {% if activity.priority == 'alta' %}selected{% endif %}>Alta</option>
@@ -298,7 +300,19 @@
     font-size: 0.75rem;
   }
   .activity-badge { margin-right: 0.35rem; }
-  .activity-edit-form { margin: 1rem 0; }
+  .activity-edit-form { margin: 1rem 0; flex-wrap: wrap; }
+  .activity-description-label {
+    flex: 1 1 100%;
+    margin-top: 0.35rem;
+  }
+  .activity-description-input {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
+    min-height: 6rem;
+    box-sizing: border-box;
+    resize: vertical;
+  }
   .activity-note-form { margin: 0 0 1rem; }
   .activity-note-label {
     display: block;

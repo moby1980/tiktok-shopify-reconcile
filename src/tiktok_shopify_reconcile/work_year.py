@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from fastapi import Request
@@ -46,6 +48,43 @@ def work_year_bounds(year: int) -> tuple[str, str]:
     return f"{year:04d}-01-01", f"{year:04d}-12-31"
 
 
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_IT_DATE = re.compile(r"^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$")
+
+
+def normalize_browse_date(value: str | None) -> str | None:
+    """Accetta ISO (yyyy-mm-dd) o date italiane gg/mm/aaaa e gg/mm/aa."""
+    if not value:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    if _ISO_DATE.match(s[:10]):
+        iso = s[:10]
+        try:
+            year = int(iso[:4])
+            month = int(iso[5:7])
+            day = int(iso[8:10])
+        except ValueError:
+            return None
+        # Chrome/Edge con input type=date e digitazione gg/mm/aa → 0025-05-01
+        if year < 100:
+            year += 2000
+        try:
+            return datetime(year, month, day).strftime("%Y-%m-%d")
+        except ValueError:
+            return None
+    m = _IT_DATE.match(s)
+    if not m:
+        return None
+    day, month, year_raw = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    year = year_raw + 2000 if year_raw < 100 else year_raw
+    try:
+        return datetime(year, month, day).strftime("%Y-%m-%d")
+    except ValueError:
+        return None
+
+
 def _year_from_iso_date(value: str | None) -> int | None:
     if not value or len(value) < 4:
         return None
@@ -83,8 +122,8 @@ def parse_browse_filter_cookie(
         return None
     if not isinstance(data, dict):
         return None
-    fd = str(data.get("from_date") or "").strip()
-    td = str(data.get("to_date") or "").strip()
+    fd = normalize_browse_date(str(data.get("from_date") or "").strip()) or ""
+    td = normalize_browse_date(str(data.get("to_date") or "").strip()) or ""
     if not fd and not td:
         return None
     return {
@@ -151,9 +190,20 @@ def bank_browse_dates(
     - Senza Filtra e senza cookie → 01/01 … 31/12 dell'anno in header.
     - Con Filtra o cookie → mantiene Da/A fino ad Anno intero o cambio anno.
     """
-    raw_from = (request.query_params.get("from_date") or "").strip() or None
-    raw_to = (request.query_params.get("to_date") or "").strip() or None
+    raw_from = normalize_browse_date(
+        (request.query_params.get("from_date") or "").strip() or None
+    )
+    raw_to = normalize_browse_date(
+        (request.query_params.get("to_date") or "").strip() or None
+    )
     apply = (request.query_params.get(BANK_APPLY_FILTER_QS) or "").strip() == "1"
+
+    if apply and not raw_from and not raw_to:
+        wy = get_work_year_from_request(request)
+        if wy is not None and not browse_skip_work_year_cookie(request):
+            fd, td = work_year_bounds(wy)
+            return fd, td, False
+        return "", "", False
 
     if not apply:
         saved = parse_browse_filter_cookie(request, section)
@@ -166,24 +216,30 @@ def bank_browse_dates(
         return raw_from or "", raw_to or "", apply and bool(raw_from or raw_to)
 
     wy = get_work_year_from_request(request)
+
+    if apply and (raw_from or raw_to):
+        if wy is None:
+            return raw_from or "", raw_to or "", True
+        custom = (raw_from, raw_to) != work_year_bounds(wy)
+        return raw_from or "", raw_to or "", custom
+
     if wy is None:
-        return raw_from or "", raw_to or "", apply
+        return raw_from or "", raw_to or "", apply and bool(raw_from or raw_to)
 
     if not apply:
         fd, td = work_year_bounds(wy)
         return fd, td, False
 
-    if not query_dates_fully_within_work_year(raw_from, raw_to, wy):
-        fd, td = work_year_bounds(wy)
-        return fd, td, False
-
-    custom = (raw_from, raw_to) != work_year_bounds(wy)
-    return raw_from or "", raw_to or "", custom
+    fd, td = work_year_bounds(wy)
+    return fd, td, False
 
 
 def saved_browse_query(request: Request, *, section: str, query: str) -> str:
     """Ripristina la ricerca testuale dal cookie se l'URL non ha ``q``."""
     q = (query or "").strip()
+    apply = (request.query_params.get(BANK_APPLY_FILTER_QS) or "").strip() == "1"
+    if apply:
+        return q
     if q:
         return q
     saved = parse_browse_filter_cookie(request, section)

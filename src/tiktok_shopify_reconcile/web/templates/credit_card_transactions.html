@@ -4,8 +4,9 @@
 <div class="card">
   <h1>Carta di credito</h1>
   <p class="muted">
-    Movimenti da export Excel <strong>ListaMovimentiCarta</strong>.
+    Movimenti da export <strong>ListaMovimentiCarta</strong> (CSV o Excel).
     Carica nuovi file da <a href="/upload">Carica export</a>.
+    Il filtro <strong>Da / A</strong> usa la colonna <em>data operazione</em> — dopo aver scelto le date clicca <strong>Filtra</strong>.
   </p>
   <div class="bank-toolbar" style="display:flex; flex-direction:column; gap:0.5rem; align-items:flex-start;">
     <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
@@ -14,9 +15,9 @@
         <input type="hidden" name="page_size" value="{{ page_size }}" />
         <input type="hidden" name="apply_filter" value="1" />
         <label for="from_date">Da</label>
-        <input id="from_date" type="date" name="from_date" value="{{ from_date }}" class="bank-input-light" />
+        <input id="from_date" type="date" name="from_date" value="{{ from_date }}" min="1990-01-01" max="2100-12-31" class="bank-input-light" />
         <label for="to_date">A</label>
-        <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
+        <input id="to_date" type="date" name="to_date" value="{{ to_date }}" min="1990-01-01" max="2100-12-31" class="bank-input-light" />
         <label for="q">Ricerca</label>
         <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:360px;" />
         <button type="submit" class="bank-btn-soft">Filtra</button>
@@ -36,7 +37,7 @@
     <input type="hidden" name="page" value="{{ page }}" />
     <input type="hidden" name="page_size" value="{{ page_size }}" />
     <input type="hidden" name="q" value="{{ q }}" />
-    {% if cc_custom_filter %}<input type="hidden" name="apply_filter" value="1" />{% endif %}
+    {% if from_date and to_date %}<input type="hidden" name="apply_filter" value="1" />{% endif %}
     {% if from_date %}<input type="hidden" name="from_date" value="{{ from_date }}" />{% endif %}
     {% if to_date %}<input type="hidden" name="to_date" value="{{ to_date }}" />{% endif %}
 
@@ -66,7 +67,7 @@
         </thead>
         <tbody>
         {% for row in rows %}
-          <tr>
+          <tr id="pn-row-{{ row.id }}"{% if resume_id is defined and resume_id == row.id %} class="pn-resume-row"{% endif %}>
             <td style="width:56px; white-space:nowrap;">{{ row.progressivo }}</td>
             <td>{{ row.operation_date_it }}</td>
             <td>{{ row.booking_date_it }}</td>
@@ -78,12 +79,12 @@
             <td>{{ row.currency_original or "" }}</td>
             <td>{{ row.amount_original if row.amount_original is not none else "" }}</td>
             <td class="bank-ref-col">
-              <input type="text" name="regiva_{{ row.id }}" value="{{ row.reg_iva }}" class="bank-input-light" autocomplete="off" />
+              {% include "reg_pn_cell.html" %}
             </td>
           </tr>
         {% endfor %}
         {% if not rows %}
-          <tr><td colspan="11" class="muted">Nessun movimento — carica un export Excel carta.</td></tr>
+          <tr><td colspan="11" class="muted">Nessun movimento{% if from_date or to_date %} nell'intervallo {{ from_date }} – {{ to_date }}{% endif %} — carica un export carta o prova <a href="{{ cc_reset_url }}">Anno intero</a>.</td></tr>
         {% endif %}
         </tbody>
       </table>
@@ -91,8 +92,8 @@
   </form>
 
   <p class="pager">
-    {% if has_prev %}<a href="/browse/credit_card_transactions?page={{ page - 1 }}&amp;page_size={{ page_size }}&amp;q={{ q | urlencode }}{% if cc_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}">← Precedente</a>{% endif %}
-    {% if has_next %}<a href="/browse/credit_card_transactions?page={{ page + 1 }}&amp;page_size={{ page_size }}&amp;q={{ q | urlencode }}{% if cc_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}">Successiva →</a>{% endif %}
+    {% if has_prev %}<a href="/browse/credit_card_transactions?page={{ page - 1 }}&amp;page_size={{ page_size }}&amp;q={{ q | urlencode }}{% if from_date and to_date %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}">← Precedente</a>{% endif %}
+    {% if has_next %}<a href="/browse/credit_card_transactions?page={{ page + 1 }}&amp;page_size={{ page_size }}&amp;q={{ q | urlencode }}{% if from_date and to_date %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}">Successiva →</a>{% endif %}
   </p>
 </div>
 {% endblock %}

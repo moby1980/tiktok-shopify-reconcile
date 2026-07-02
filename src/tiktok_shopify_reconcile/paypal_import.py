@@ -91,6 +91,90 @@ def _is_payout_transfer_event(code: str) -> bool:
     return c.startswith("T03") or c.startswith("T04")
 
 
+def _cart_item_labels(detail: dict[str, Any]) -> list[str]:
+    cart = detail.get("cart_info") or {}
+    items = cart.get("item_details") or []
+    labels: list[str] = []
+    seen: set[str] = set()
+    if not isinstance(items, list):
+        return labels
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        for key in ("item_name", "item_description"):
+            val = _str_or_none(item.get(key))
+            if val and val not in seen:
+                seen.add(val)
+                labels.append(val)
+    return labels
+
+
+def _build_paypal_description(
+    *,
+    subject: str | None,
+    note: str | None,
+    cart_labels: list[str],
+) -> str:
+    """Colonna Descrizione/Oggetto dell'estratto PayPal (Subject, Note, articoli)."""
+    parts: list[str] = []
+    seen: set[str] = set()
+
+    def add(val: str | None) -> None:
+        s = (val or "").strip()
+        if not s or s in seen:
+            return
+        seen.add(s)
+        parts.append(s)
+
+    add(subject)
+    add(note)
+    for label in cart_labels:
+        add(label)
+    return " · ".join(parts)
+
+
+def _description_from_stored_legacy(
+    description: object,
+    transaction_event_code: object,
+    payer_name: object,
+) -> str:
+    """Ripulisce descrizioni con codice evento o nome cliente (non sono Subject)."""
+    desc = str(description or "").strip()
+    code = str(transaction_event_code or "").strip()
+    payer = str(payer_name or "").strip()
+    if not desc:
+        return ""
+    if code:
+        prefix = f"{code} · "
+        if desc.startswith(prefix):
+            desc = desc[len(prefix) :].strip()
+        elif desc == code:
+            return ""
+    if payer and desc == payer:
+        return ""
+    return desc
+
+
+def repair_paypal_descriptions(conn: sqlite3.Connection) -> int:
+    """Allinea description al campo Subject PayPal (senza codice né nome cliente)."""
+    rows = conn.execute(
+        """
+        SELECT id, description, transaction_event_code, payer_name
+        FROM paypal_transactions
+        """
+    ).fetchall()
+    updated = 0
+    for pid, desc, code, payer in rows:
+        new_desc = _description_from_stored_legacy(desc, code, payer)
+        if new_desc != str(desc or "").strip():
+            conn.execute(
+                "UPDATE paypal_transactions SET description = ? WHERE id = ?",
+                (new_desc, int(pid)),
+            )
+            updated += 1
+    return updated
+
+
 def map_transaction_detail(detail: dict[str, Any]) -> dict[str, object] | None:
     ti = detail.get("transaction_info") or {}
     tx_id = _str_or_none(ti.get("transaction_id"))
@@ -117,8 +201,7 @@ def map_transaction_detail(detail: dict[str, Any]) -> dict[str, object] | None:
 
     subject = _str_or_none(ti.get("transaction_subject"))
     note = _str_or_none(ti.get("transaction_note"))
-    desc_parts = [p for p in (code, subject, note) if p]
-    description = " · ".join(desc_parts) if desc_parts else code or tx_id
+    cart_labels = _cart_item_labels(detail)
 
     invoice_id = _str_or_none(ti.get("invoice_id"))
     custom = _str_or_none(ti.get("custom_field"))
@@ -127,6 +210,12 @@ def map_transaction_detail(detail: dict[str, Any]) -> dict[str, object] | None:
     payer_name = None
     if isinstance(payer_name_obj, dict):
         payer_name = _str_or_none(payer_name_obj.get("alternate_full_name"))
+
+    description = _build_paypal_description(
+        subject=subject,
+        note=note,
+        cart_labels=cart_labels,
+    )
 
     payload = {
         "paypal_transaction_id": tx_id,
@@ -319,6 +408,7 @@ def run_paypal_statement_sync(
             )
             if curv.fetchone():
                 rebuild_reconciliation_detail_view(conn)
+            repair_paypal_descriptions(conn)
             conn.commit()
     finally:
         conn.close()

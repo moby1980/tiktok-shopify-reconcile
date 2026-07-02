@@ -180,6 +180,7 @@ def create_activity(
     title: str,
     priority: str | None = None,
     due_date: str | None = None,
+    description: str | None = None,
     source_type: str | None = None,
     source_ref: str | None = None,
 ) -> int:
@@ -187,19 +188,21 @@ def create_activity(
     title_clean = (title or "").strip()
     if not title_clean:
         raise ValueError("Titolo obbligatorio.")
+    desc_clean = (description or "").strip() or None
     now = _now_iso()
     cur = conn.execute(
         """
         INSERT INTO activities (
-          title, status, priority, due_date,
+          title, status, priority, due_date, description,
           created_at, updated_at, source_type, source_ref
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             title_clean,
             STATUS_NUOVO,
             _normalize_priority(priority),
             _parse_date(due_date),
+            desc_clean,
             now,
             now,
             (source_type or "manual").strip() or "manual",
@@ -260,6 +263,7 @@ def update_activity_fields(
     priority: str | None = None,
     due_date: str | None = None,
     clear_due: bool = False,
+    description: str | None = None,
 ) -> bool:
     ensure_extended_schema(conn)
     row = conn.execute("SELECT id FROM activities WHERE id = ?", (activity_id,)).fetchone()
@@ -281,6 +285,10 @@ def update_activity_fields(
     elif due_date is not None:
         sets.append("due_date = ?")
         params.append(_parse_date(due_date))
+    if description is not None:
+        desc = description.strip()
+        sets.append("description = ?")
+        params.append(desc if desc else None)
     params.append(activity_id)
     conn.execute(f"UPDATE activities SET {', '.join(sets)} WHERE id = ?", params)
     return True

@@ -1,4 +1,4 @@
-"""Import movimenti carta di credito da export Excel (ListaMovimentiCarta)."""
+"""Import movimenti carta di credito da export Excel o CSV (ListaMovimentiCarta)."""
 
 from __future__ import annotations
 
@@ -49,6 +49,7 @@ class CreditCardMovement:
 @dataclass
 class CreditCardImportResult:
     inserted: int
+    updated: int
     skipped: int
     movements_seen: int
 
@@ -80,7 +81,7 @@ def _map_columns(columns: list[object]) -> dict[str, str]:
     missing = {"operation_date", "card_reference", "amount_eur", "description"} - set(out)
     if missing:
         raise ValueError(
-            "Colonne Excel carta non riconosciute "
+            "Colonne export carta non riconosciute "
             f"(mancano: {', '.join(sorted(missing))}). "
             "Atteso export «ListaMovimentiCarta» con Data Operazione, Riferimento, Importo in Euro, Descrizione."
         )
@@ -120,6 +121,22 @@ def _float_or_none(value: object) -> float | None:
         return None
 
 
+def _reference_str(value: object) -> str | None:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return None
+    if isinstance(value, float):
+        if value.is_integer():
+            return str(int(value))
+        s = str(value).strip()
+    else:
+        s = str(value).strip()
+    if not s or s.lower() == "nan":
+        return None
+    if re.fullmatch(r"\d+\.0+", s):
+        return s.split(".", 1)[0]
+    return s
+
+
 def _str_or_none(value: object) -> str | None:
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return None
@@ -140,11 +157,11 @@ def _row_hash(m: CreditCardMovement) -> str:
         "operation_date": m.operation_date,
         "booking_date": m.booking_date,
         "card_reference": m.card_reference,
-        "amount_eur": m.amount_eur,
+        "amount_eur": round(m.amount_eur, 2),
         "description": m.description,
         "currency_original": m.currency_original,
-        "amount_original": m.amount_original,
-        "commission": m.commission,
+        "amount_original": round(m.amount_original, 2) if m.amount_original is not None else None,
+        "commission": round(m.commission, 2) if m.commission is not None else None,
         "exchange_rate_eur": m.exchange_rate_eur,
         "exchange_rate_usd": m.exchange_rate_usd,
         "exchange_markup": m.exchange_markup,
@@ -153,20 +170,19 @@ def _row_hash(m: CreditCardMovement) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def parse_credit_card_xlsx(path: Path) -> list[CreditCardMovement]:
-    raw = pd.read_excel(path, header=None)
-    header_row = _find_header_row(raw)
-    df = pd.read_excel(path, header=header_row)
+def _movements_from_dataframe(df: pd.DataFrame) -> list[CreditCardMovement]:
     first = df.columns[0]
     if _norm_header(first).startswith("unnamed") or str(first).strip() == "":
         df = df.iloc[:, 1:]
     colmap = _map_columns(list(df.columns))
     movements: list[CreditCardMovement] = []
     for _, row in df.iterrows():
-        ref = _str_or_none(row.get(colmap["card_reference"]))
+        ref = _reference_str(row.get(colmap["card_reference"]))
+        if not ref or not re.fullmatch(r"\d+", ref):
+            continue
         op_date = _iso_date(row.get(colmap["operation_date"]))
         amount = _float_or_none(row.get(colmap["amount_eur"]))
-        if not ref or not op_date or amount is None:
+        if not op_date or amount is None:
             continue
         book_date = _iso_date(row.get(colmap.get("booking_date", ""))) if "booking_date" in colmap else None
         desc = _str_or_none(row.get(colmap["description"]))
@@ -203,31 +219,94 @@ def parse_credit_card_xlsx(path: Path) -> list[CreditCardMovement]:
     return movements
 
 
-def import_credit_card_xlsx(
+def _load_credit_card_dataframe(path: Path) -> pd.DataFrame:
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        raw = pd.read_csv(path, header=None, dtype=object)
+        header_row = _find_header_row(raw)
+        return pd.read_csv(path, header=header_row, dtype=object)
+    raw = pd.read_excel(path, header=None)
+    header_row = _find_header_row(raw)
+    return pd.read_excel(path, header=header_row)
+
+
+def parse_credit_card_file(path: Path) -> list[CreditCardMovement]:
+    return _movements_from_dataframe(_load_credit_card_dataframe(path))
+
+
+def parse_credit_card_xlsx(path: Path) -> list[CreditCardMovement]:
+    return parse_credit_card_file(path)
+
+
+def parse_credit_card_csv(path: Path) -> list[CreditCardMovement]:
+    return parse_credit_card_file(path)
+
+
+def import_credit_card_file(
     db_path: Path,
-    xlsx_path: Path,
+    path: Path,
 ) -> CreditCardImportResult:
-    movements = parse_credit_card_xlsx(xlsx_path)
+    movements = parse_credit_card_file(path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
     try:
         ensure_extended_schema(conn)
         imported_at = datetime.now(timezone.utc).isoformat()
-        src = str(xlsx_path.resolve())
-        existing_refs = {
-            r[0]
+        src = str(path.resolve())
+        existing_by_ref = {
+            r[0]: (r[1], r[2])
             for r in conn.execute(
-                "SELECT card_reference FROM credit_card_transactions"
+                "SELECT card_reference, row_hash, id FROM credit_card_transactions"
             ).fetchall()
         }
         existing_hashes = {
             r[0]
             for r in conn.execute("SELECT row_hash FROM credit_card_transactions").fetchall()
         }
-        ins, skip = 0, 0
+        ins, upd, skip = 0, 0, 0
         for m in movements:
             rh = _row_hash(m)
-            if m.card_reference in existing_refs or rh in existing_hashes:
+            prev = existing_by_ref.get(m.card_reference)
+            if prev is not None:
+                old_hash, _row_id = prev
+                if old_hash == rh:
+                    skip += 1
+                    continue
+                conn.execute(
+                    """
+                    UPDATE credit_card_transactions SET
+                      row_hash = ?, operation_date = ?, booking_date = ?,
+                      amount_eur = ?, description = ?, currency_original = ?,
+                      amount_original = ?, commission = ?, exchange_rate_eur = ?,
+                      exchange_rate_usd = ?, exchange_markup = ?,
+                      debit = ?, credit = ?, source_file = ?, imported_at = ?
+                    WHERE card_reference = ?
+                    """,
+                    (
+                        rh,
+                        m.operation_date,
+                        m.booking_date,
+                        m.amount_eur,
+                        m.description,
+                        m.currency_original,
+                        m.amount_original,
+                        m.commission,
+                        m.exchange_rate_eur,
+                        m.exchange_rate_usd,
+                        m.exchange_markup,
+                        m.debit,
+                        m.credit,
+                        src,
+                        imported_at,
+                        m.card_reference,
+                    ),
+                )
+                existing_hashes.discard(old_hash)
+                existing_hashes.add(rh)
+                existing_by_ref[m.card_reference] = (rh, _row_id)
+                upd += 1
+                continue
+            if rh in existing_hashes:
                 skip += 1
                 continue
             conn.execute(
@@ -258,7 +337,7 @@ def import_credit_card_xlsx(
                     imported_at,
                 ),
             )
-            existing_refs.add(m.card_reference)
+            existing_by_ref[m.card_reference] = (rh, conn.execute("SELECT last_insert_rowid()").fetchone()[0])
             existing_hashes.add(rh)
             ins += 1
         conn.commit()
@@ -266,6 +345,14 @@ def import_credit_card_xlsx(
         conn.close()
     return CreditCardImportResult(
         inserted=ins,
+        updated=upd,
         skipped=skip,
         movements_seen=len(movements),
     )
+
+
+def import_credit_card_xlsx(
+    db_path: Path,
+    xlsx_path: Path,
+) -> CreditCardImportResult:
+    return import_credit_card_file(db_path, xlsx_path)

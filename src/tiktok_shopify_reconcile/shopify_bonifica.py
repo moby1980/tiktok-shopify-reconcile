@@ -8,9 +8,9 @@ from typing import Any, Iterator
 
 from tiktok_shopify_reconcile.database import (
     ensure_shopify_table,
-    enrich_shopify_orders_from_export,
     import_shopify_deduped,
-    import_shopify_line_items_deduped,
+    replace_shopify_order_line_items,
+    update_shopify_orders_from_api,
     quote_ident,
 )
 from tiktok_shopify_reconcile.shopify import extract_tiktok_id_from_tags_concat
@@ -31,14 +31,19 @@ query OrdersBonifica($first: Int!, $after: String, $query: String) {
       createdAt
       processedAt
       email
+      note
       phone
       taxesIncluded
       displayFinancialStatus
       paymentGatewayNames
       totalPriceSet { shopMoney { amount } }
+      currentTotalPriceSet { shopMoney { amount } }
+      totalRefundedSet { shopMoney { amount } }
       totalTaxSet { shopMoney { amount } }
+      currentTotalTaxSet { shopMoney { amount } }
       totalDiscountsSet { shopMoney { amount } }
       totalShippingPriceSet { shopMoney { amount } }
+      currentShippingPriceSet { shopMoney { amount } }
       discountCodes
       shippingLines(first: 3) {
         nodes {
@@ -46,8 +51,17 @@ query OrdersBonifica($first: Int!, $after: String, $query: String) {
           originalPriceSet { shopMoney { amount } }
         }
       }
+      refunds {
+        refundLineItems(first: 50) {
+          nodes {
+            quantity
+            lineItem { id }
+          }
+        }
+      }
       lineItems(first: 100) {
         nodes {
+          id
           name
           quantity
           sku
@@ -103,9 +117,18 @@ class ShopifyApiSyncSummary:
     orders_inserted: int
     orders_skipped: int
     orders_enriched: int
-    lines_inserted: int
-    lines_skipped: int
+    lines_replaced: int
+    receipts_regenerated: int = 0
+    receipts_regen_errors: int = 0
     dry_run: bool = False
+
+    @property
+    def lines_inserted(self) -> int:
+        return self.lines_replaced
+
+    @property
+    def lines_skipped(self) -> int:
+        return 0
 
 
 def _money(amount_node: dict[str, Any] | None) -> float | None:
@@ -136,6 +159,44 @@ def _iso_date_from_api(dt: str | None) -> str | None:
     return dt[:10]
 
 
+def _financial_status(order: dict[str, Any]) -> str | None:
+    raw = order.get("displayFinancialStatus")
+    if raw is None:
+        return None
+    s = str(raw).strip().lower()
+    return s if s else None
+
+
+def _order_total_sales(order: dict[str, Any]) -> float | None:
+    """Totale attuale (post-resi); fallback al totale originale."""
+    current = _money((order.get("currentTotalPriceSet") or {}).get("shopMoney"))
+    if current is not None:
+        return current
+    return _money((order.get("totalPriceSet") or {}).get("shopMoney"))
+
+
+def _refunded_quantities_by_line_id(order: dict[str, Any]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for refund in order.get("refunds") or []:
+        if not refund:
+            continue
+        for rli in (refund.get("refundLineItems") or {}).get("nodes") or []:
+            if not rli:
+                continue
+            line = rli.get("lineItem") or {}
+            lid = line.get("id")
+            if not lid:
+                continue
+            try:
+                q = int(rli.get("quantity") or 0)
+            except (TypeError, ValueError):
+                q = 0
+            if q <= 0:
+                continue
+            out[str(lid)] = out.get(str(lid), 0) + q
+    return out
+
+
 def api_order_to_db_patch(order: dict[str, Any], *, export_source: str | None = None) -> dict[str, Any]:
     """Mappa un nodo Order GraphQL → colonne shopify_orders (patch parziale)."""
     billing = order.get("billingAddress") or {}
@@ -161,6 +222,13 @@ def api_order_to_db_patch(order: dict[str, Any], *, export_source: str | None = 
     payment_gw = order.get("paymentGatewayNames") or []
     payment_method = payment_gw[0] if payment_gw else None
 
+    shipping_amount = _money((order.get("currentShippingPriceSet") or {}).get("shopMoney"))
+    if shipping_amount is None:
+        shipping_amount = _money((order.get("totalShippingPriceSet") or {}).get("shopMoney"))
+    taxes = _money((order.get("currentTotalTaxSet") or {}).get("shopMoney"))
+    if taxes is None:
+        taxes = _money((order.get("totalTaxSet") or {}).get("shopMoney"))
+
     patch: dict[str, Any] = {
         "shopify_order_id": int(oid),
         "order_name": order.get("name"),
@@ -169,14 +237,15 @@ def api_order_to_db_patch(order: dict[str, Any], *, export_source: str | None = 
         "order_date": _iso_date_from_api(order.get("processedAt") or order.get("createdAt")),
         "paid_at": order.get("processedAt") or order.get("createdAt"),
         "order_created_at": order.get("createdAt"),
-        "total_sales": _money((order.get("totalPriceSet") or {}).get("shopMoney")),
+        "total_sales": _order_total_sales(order),
         "subtotal": None,
-        "shipping_amount": _money((order.get("totalShippingPriceSet") or {}).get("shopMoney")),
-        "taxes": _money((order.get("totalTaxSet") or {}).get("shopMoney")),
+        "shipping_amount": shipping_amount,
+        "taxes": taxes,
         "discount_code": discount_code,
         "discount_amount": _money((order.get("totalDiscountsSet") or {}).get("shopMoney")),
         "shipping_method": shipping_method,
         "payment_method": payment_method,
+        "financial_status": _financial_status(order),
         "tags_concat": tags_concat if tags_concat else None,
         "tiktok_order_id": extract_tiktok_id_from_tags_concat(tags_concat or ""),
         "export_source": export_source,
@@ -198,7 +267,7 @@ def api_order_to_db_patch(order: dict[str, Any], *, export_source: str | None = 
         "shipping_province": _addr_field(shipping, "provinceCode"),
         "shipping_country": _addr_field(shipping, "countryCodeV2"),
         "shipping_phone": _addr_field(shipping, "phone"),
-        "customer_note": None,
+        "customer_note": (str(order.get("note") or "").strip() or None),
     }
     return patch
 
@@ -210,17 +279,27 @@ def api_order_line_rows(order: dict[str, Any], *, export_source: str | None = No
     oid_i = int(oid)
     src = export_source or "API"
     nodes = (order.get("lineItems") or {}).get("nodes") or []
+    refunded = _refunded_quantities_by_line_id(order)
     rows: list[dict[str, Any]] = []
-    for i, ln in enumerate(nodes):
+    out_index = 0
+    for ln in nodes:
         if not ln:
             continue
-        qty = ln.get("quantity", 1)
+        lid = ln.get("id")
+        try:
+            qty = int(ln.get("quantity") or 0)
+        except (TypeError, ValueError):
+            qty = 0
+        rq = refunded.get(str(lid), 0) if lid else 0
+        net_qty = qty - rq
+        if net_qty <= 0:
+            continue
         price = _money((ln.get("originalUnitPriceSet") or {}).get("shopMoney"))
         rows.append(
             {
                 "shopify_order_id": oid_i,
-                "line_index": i,
-                "lineitem_quantity": str(qty) if qty is not None else "1",
+                "line_index": out_index,
+                "lineitem_quantity": str(net_qty),
                 "lineitem_name": ln.get("name"),
                 "lineitem_price": f"{price:.2f}" if price is not None else None,
                 "lineitem_compare_at_price": None,
@@ -231,6 +310,7 @@ def api_order_line_rows(order: dict[str, Any], *, export_source: str | None = No
                 "export_source": src,
             }
         )
+        out_index += 1
     return rows
 
 
@@ -241,10 +321,12 @@ def run_shopify_api_sync(
     since_date: str = "2026-01-01",
     dry_run: bool = False,
     export_source: str | None = None,
+    data_dir: Path | None = None,
+    regenerate_receipts: bool = True,
 ) -> ShopifyApiSyncSummary:
     """
-    Scarica ordini da Admin API: inserisce i nuovi, salta i già presenti,
-    aggiorna anagrafica su ordini esistenti, importa righe articolo (dedupe row_hash).
+    Scarica ordini da Admin API: inserisce i nuovi, aggiorna totali/anagrafica su ordini
+    esistenti (inclusi resi e riaccrediti), sostituisce le righe articolo per ogni ordine sincronizzato.
     """
     from datetime import datetime, timezone
 
@@ -254,6 +336,9 @@ def run_shopify_api_sync(
     from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema, rebuild_reconciliation_detail_view
 
     search_query = f"created_at:>={since_date}"
+    synced_oids: set[int] = set()
+    fetched = 0
+    orders_inserted = orders_updated = orders_skipped = lines_replaced = 0
     conn = sqlite3.connect(db_path)
     try:
         ensure_extended_schema(conn)
@@ -264,24 +349,22 @@ def run_shopify_api_sync(
                 f"SELECT {quote_ident('shopify_order_id')} FROM {quote_ident('shopify_orders')}"
             ).fetchall()
         }
-        fetched = 0
         to_insert: list[dict[str, Any]] = []
-        to_enrich: list[dict[str, Any]] = []
-        line_rows: list[dict[str, Any]] = []
+        to_update: list[dict[str, Any]] = []
+        lines_by_order: dict[int, list[dict[str, Any]]] = {}
 
         for order in iter_orders_from_api(creds, search_query=search_query):
             fetched += 1
             patch = api_order_to_db_patch(order, export_source=export_source)
             oid = int(patch["shopify_order_id"])
-            line_rows.extend(api_order_line_rows(order, export_source=export_source))
+            synced_oids.add(oid)
+            lines_by_order[oid] = api_order_line_rows(order, export_source=export_source)
             if oid in existing:
-                to_enrich.append(patch)
+                to_update.append(patch)
             else:
                 to_insert.append(patch)
 
-        orders_inserted = orders_enriched = 0
-        orders_skipped = len(to_enrich)
-        lines_inserted = lines_skipped = 0
+        orders_skipped = len(to_update)
 
         if dry_run:
             return ShopifyApiSyncSummary(
@@ -289,8 +372,7 @@ def run_shopify_api_sync(
                 orders_inserted=len(to_insert),
                 orders_skipped=orders_skipped,
                 orders_enriched=orders_skipped,
-                lines_inserted=len(line_rows),
-                lines_skipped=0,
+                lines_replaced=sum(len(v) for v in lines_by_order.values()),
                 dry_run=True,
             )
 
@@ -301,15 +383,16 @@ def run_shopify_api_sync(
             st = import_shopify_deduped(conn, ins_df, imported_at)
             orders_inserted = st.inserted
 
-        if to_enrich:
-            enrich_df = pd.DataFrame(to_enrich)
-            orders_enriched = enrich_shopify_orders_from_export(conn, enrich_df)
+        if to_update:
+            orders_updated = update_shopify_orders_from_api(conn, to_update)
 
-        if line_rows:
-            lines_df = pd.DataFrame(line_rows)
-            lst = import_shopify_line_items_deduped(conn, lines_df, imported_at)
-            lines_inserted = lst.inserted
-            lines_skipped = lst.skipped
+        for oid in synced_oids:
+            lines_replaced += replace_shopify_order_line_items(
+                conn,
+                oid,
+                lines_by_order.get(oid, []),
+                imported_at,
+            )
 
         _build_reconciliation_view(conn)
         rebuild_reconciliation_detail_view(conn)
@@ -317,13 +400,26 @@ def run_shopify_api_sync(
     finally:
         conn.close()
 
+    receipts_regenerated = 0
+    receipts_regen_errors = 0
+    if regenerate_receipts and not dry_run and synced_oids:
+        from tiktok_shopify_reconcile.receipts import regenerate_receipts_after_order_sync
+
+        receipts_regenerated, regen_err = regenerate_receipts_after_order_sync(
+            db_path=db_path,
+            shopify_order_ids=synced_oids,
+            data_dir=data_dir or Path("data"),
+        )
+        receipts_regen_errors = len(regen_err)
+
     return ShopifyApiSyncSummary(
         fetched=fetched,
         orders_inserted=orders_inserted,
         orders_skipped=orders_skipped,
-        orders_enriched=orders_enriched,
-        lines_inserted=lines_inserted,
-        lines_skipped=lines_skipped,
+        orders_enriched=orders_updated,
+        lines_replaced=lines_replaced,
+        receipts_regenerated=receipts_regenerated,
+        receipts_regen_errors=receipts_regen_errors,
         dry_run=False,
     )
 

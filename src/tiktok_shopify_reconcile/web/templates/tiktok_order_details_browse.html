@@ -91,10 +91,21 @@
         <tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr>
       </thead>
       <tbody>
-        {% for oid, label, date_disp, rest in rows %}
+        {% for oid, label, date_disp, sh_links, rest in rows %}
         <tr>
-          <td>{% if label is none %}{{ oid }}{% else %}{{ label }}{% endif %}</td>
+          <td>
+            <a href="/tiktok/order/{{ oid }}">{% if label is none %}{{ oid }}{% else %}{{ label }}{% endif %}</a>
+          </td>
           <td>{{ date_disp }}</td>
+          <td>
+            {% if sh_links %}
+              {% for sid, slabel in sh_links %}
+              <a href="/shopify/order/{{ sid }}">{{ slabel }}</a>{% if not loop.last %} · {% endif %}
+              {% endfor %}
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
           {% for cell in rest %}
           <td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>
           {% endfor %}
