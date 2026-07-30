@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -520,22 +521,50 @@ def load_tiktok_income(
     )
 
 
+_RE_TT_PAYMENT_DATE = re.compile(
+    r"^(?P<y>\d{4})[/.-](?P<m>\d{1,2})[/.-](?P<d>\d{1,2})"
+    r"(?:\D|$)"
+    r"|^(?P<d2>\d{1,2})[/.-](?P<m2>\d{1,2})[/.-](?P<y2>\d{4})(?:\D|$)"
+)
+
+
+def parse_tiktok_payment_date(val: object) -> str | None:
+    """Normalizza una data pagamento TikTok → ``YYYY-MM-DD`` (export tipico ``YYYY/MM/DD``)."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return None
+    if isinstance(val, pd.Timestamp):
+        if pd.isna(val):
+            return None
+        return val.strftime("%Y-%m-%d")
+    if hasattr(val, "strftime") and not isinstance(val, str):
+        try:
+            return pd.Timestamp(val).strftime("%Y-%m-%d")
+        except (TypeError, ValueError, OverflowError):
+            pass
+    s = str(val).strip()
+    if not s or s.lower() in ("nan", "none", "<nat>"):
+        return None
+    head = s[:19]
+    m = _RE_TT_PAYMENT_DATE.match(head)
+    if m:
+        if m.group("y"):
+            y, mo, d = int(m.group("y")), int(m.group("m")), int(m.group("d"))
+        else:
+            d, mo, y = int(m.group("d2")), int(m.group("m2")), int(m.group("y2"))
+        try:
+            return pd.Timestamp(year=y, month=mo, day=d).strftime("%Y-%m-%d")
+        except (ValueError, OverflowError):
+            return None
+    dt = pd.to_datetime(s, errors="coerce", utc=False, dayfirst=True, format="mixed")
+    if pd.notna(dt):
+        return dt.strftime("%Y-%m-%d")
+    return None
+
+
 def _series_as_payment_date_text(series: pd.Series) -> pd.Series:
-    dt = pd.to_datetime(
-        series, errors="coerce", utc=False, dayfirst=False, format="mixed"
-    )
     out: list[str | None] = []
     for i in range(len(series)):
-        d = dt.iloc[i]
-        if pd.notna(d):
-            out.append(d.strftime("%Y-%m-%d"))
-            continue
-        v = series.iloc[i]
-        if pd.isna(v):
-            out.append(None)
-            continue
-        s = str(v).strip()
-        out.append(s if s else None)
+        out.append(parse_tiktok_payment_date(series.iloc[i]))
     return pd.Series(out, index=series.index, dtype=object)
 
 
@@ -804,3 +833,53 @@ def load_tiktok_workbook(
         pay_date_src,
         pay_amt_src,
     )
+
+
+def repair_tiktok_payment_dates(conn: sqlite3.Connection) -> int:
+    """
+    Normalizza ``recon_payment_date`` / ``recon_payment_initiation_date`` da colonne raw
+    (utile dopo import legacy o formati ``YYYY/MM/DD`` non ISO).
+    """
+    cur = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tiktok_payments'",
+    )
+    if cur.fetchone() is None:
+        return 0
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(tiktok_payments)").fetchall()}
+    updated = 0
+    sel = ["row_hash"]
+    if "recon_payment_date" in cols:
+        sel.append("recon_payment_date")
+    if "recon_payment_initiation_date" in cols:
+        sel.append("recon_payment_initiation_date")
+    if "payment_completion_date" in cols:
+        sel.append("payment_completion_date")
+    if "payment_initiation_date" in cols:
+        sel.append("payment_initiation_date")
+    if len(sel) < 2:
+        return 0
+    for row in conn.execute(f"SELECT {', '.join(sel)} FROM tiktok_payments"):
+        data = dict(zip(sel, row, strict=True))
+        rh = data["row_hash"]
+        sets: list[str] = []
+        params: list[object] = []
+        if "recon_payment_date" in cols:
+            raw = data.get("recon_payment_date") or data.get("payment_completion_date")
+            norm = parse_tiktok_payment_date(raw)
+            if norm and norm != (data.get("recon_payment_date") or "").strip()[:10]:
+                sets.append("recon_payment_date = ?")
+                params.append(norm)
+        if "recon_payment_initiation_date" in cols:
+            raw = data.get("recon_payment_initiation_date") or data.get("payment_initiation_date")
+            norm = parse_tiktok_payment_date(raw)
+            if norm and norm != (data.get("recon_payment_initiation_date") or "").strip()[:10]:
+                sets.append("recon_payment_initiation_date = ?")
+                params.append(norm)
+        if sets:
+            params.append(rh)
+            conn.execute(
+                f"UPDATE tiktok_payments SET {', '.join(sets)} WHERE row_hash = ?",
+                params,
+            )
+            updated += 1
+    return updated

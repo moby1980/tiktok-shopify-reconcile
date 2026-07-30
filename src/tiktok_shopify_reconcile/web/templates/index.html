@@ -58,6 +58,12 @@
   {% if flash_ccm %}
   <p class="ok">{{ flash_ccm }}</p>
   {% endif %}
+  {% if flash_bkm %}
+  <p class="ok">{{ flash_bkm }}</p>
+  {% endif %}
+  {% if flash_bkerr %}
+  <p class="err">Errore import banca: {{ flash_bkerr }}</p>
+  {% endif %}
   {% if flash_rarch %}
   <p class="ok">{{ flash_rarch }}</p>
   {% endif %}
@@ -69,6 +75,12 @@
   {% endif %}
   {% if flash_gb_err %}
   <p class="err">Errore GoodBarber: {{ flash_gb_err }}</p>
+  {% endif %}
+  {% if flash_shpay %}
+  <p class="ok">{{ flash_shpay }}</p>
+  {% endif %}
+  {% if flash_shpay_err %}
+  <p class="err">Errore Shopify Payments CSV: {{ flash_shpay_err }}</p>
   {% endif %}
   <div class="bank-toolbar" style="margin-bottom:1rem;">
     <span class="muted" style="align-self:center;">Anno di lavoro (filtri liste; non il caricamento file):</span>
@@ -85,11 +97,13 @@
         style="width:5.5rem;"
         placeholder="es. 2025"
       />
+      <input type="hidden" name="next_url" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
       <button type="submit" class="bank-btn-soft">Salva</button>
     </form>
     {% if work_year is not none %}
     <form method="post" action="/set-work-year" style="margin:0;">
       <input type="hidden" name="year" value="" />
+      <input type="hidden" name="next_url" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
       <button type="submit" class="bank-link-soft">Rimuovi anno</button>
     </form>
     {% endif %}
@@ -117,17 +131,7 @@
     </form>
     <a href="/browse/paypal_transactions" class="bank-btn-soft" style="text-decoration:none; display:inline-block;">Estratto PayPal</a>
     <a href="/browse/credit_card_transactions" class="bank-btn-soft" style="text-decoration:none; display:inline-block;">Carta di credito</a>
-    <a href="/receipts" class="bank-btn-soft" style="text-decoration:none; display:inline-block;">Ricevute REGIVA</a>
     <a href="/goodbarber" class="bank-btn-soft" style="text-decoration:none; display:inline-block;">GoodBarber</a>
-    <form method="post" action="/receipts/import-archive" class="js-wait-form" data-wait-message="Import ricevute archivio…" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
-      <input type="hidden" name="next_url" value="/" />
-      <label for="archive_dir" class="muted" style="font-size:0.9rem;">Cartella FAT</label>
-      <input id="archive_dir" type="text" name="archive_dir" value="{{ receipt_archive_dir }}" class="bank-input-light" style="min-width:280px;" title="PDF ricevute (nome file = reg IVA)" />
-      <label for="regiva_year_import" class="muted" style="font-size:0.9rem;">Anno</label>
-      <input id="regiva_year_import" type="number" name="regiva_year" value="{{ work_year_str or '2025' }}" min="1990" max="2100" class="bank-input-light" style="width:5rem;" />
-      <button type="submit" class="bank-btn-soft">Importa ricevute FAT</button>
-    </form>
-    <span class="muted" style="align-self:center; font-size:0.9rem;">Da {{ work_year_str or "2026" }}-01-01 · duplicati saltati</span>
     {% endif %}
   </div>
   {% if not db_exists %}

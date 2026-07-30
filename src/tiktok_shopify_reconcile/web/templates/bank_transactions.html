@@ -1,8 +1,108 @@
 {% extends "base.html" %}
+{% from "macros.html" import status_badge %}
 {% block title %}Banca · {{ APP_NAME }}{% endblock %}
 {% block content %}
-<div class="card">
-  <h1>bank_transactions</h1>
+<style>
+  .bank-tx-page .bank-tx-table-wrap { overflow-x: visible; }
+  .bank-tx-page .bank-tx-table {
+    table-layout: fixed;
+    width: 100%;
+    font-size: 0.72rem;
+    line-height: 1.3;
+  }
+  .bank-tx-page .bank-tx-table th,
+  .bank-tx-page .bank-tx-table td {
+    padding: 0.2rem 0.25rem;
+    vertical-align: top;
+  }
+  .bank-tx-page .bank-tx-table th {
+    font-size: 0.66rem;
+    font-weight: 600;
+    line-height: 1.15;
+  }
+  /* Percent widths via colgroup — sum 100%, tuned for ~1200px card width */
+  .bank-tx-page col.bank-tx-col-n { width: 2.2%; }
+  .bank-tx-page col.bank-tx-col-date { width: 5.8%; }
+  .bank-tx-page col.bank-tx-col-desc { width: 30.8%; }
+  .bank-tx-page col.bank-tx-col-amt { width: 4.8%; }
+  .bank-tx-page col.bank-tx-col-orders { width: 15%; }
+  .bank-tx-page col.bank-tx-col-gross,
+  .bank-tx-page col.bank-tx-col-comm { width: 6%; }
+  .bank-tx-page col.bank-tx-col-delta { width: 10%; }
+  .bank-tx-page col.bank-tx-col-regpn { width: 8.8%; }
+  .bank-tx-page .bank-tx-col-n {
+    text-align: center;
+    white-space: nowrap;
+  }
+  .bank-tx-page .bank-tx-col-date {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .bank-tx-page .bank-tx-col-desc {
+    overflow-wrap: break-word;
+    word-break: break-word;
+    hyphens: auto;
+  }
+  .bank-tx-page .bank-tx-col-amt,
+  .bank-tx-page .bank-tx-col-gross,
+  .bank-tx-page .bank-tx-col-comm {
+    white-space: nowrap;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .bank-tx-page .bank-tx-col-orders {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    line-height: 1.25;
+  }
+  .bank-tx-page .bank-tx-col-orders a {
+    white-space: nowrap;
+  }
+  .bank-tx-page .bank-tx-col-delta {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .bank-tx-page .bank-tx-delta {
+    font-size: 0.66rem;
+    line-height: 1.2;
+    color: #b45309;
+  }
+  .bank-tx-page .bank-tx-table .bank-ref-col {
+    width: 8.8%;
+    max-width: 8.8%;
+    min-width: 0;
+    padding-right: 0.15rem;
+  }
+  .bank-tx-page .bank-tx-table .bank-ref-col .reg-pn-bonifico-hint {
+    max-width: 100%;
+    font-size: 0.64rem;
+    line-height: 1.2;
+  }
+  .bank-tx-page .bank-toolbar input#q { min-width: 12rem !important; max-width: 100%; }
+  /* Bonifico privato in entrata non ancora riconciliato: evidenziato */
+  .bank-tx-page tr.bank-tx-bonifico-unmatched > td {
+    background: #fff7ed;
+  }
+  .bank-tx-page tr.bank-tx-bonifico-unmatched > td:first-child {
+    box-shadow: inset 3px 0 0 0 #f97316;
+  }
+  /* Nessun ordine candidato → riconciliazione manuale: evidenza più forte (rossa) */
+  .bank-tx-page tr.bank-tx-bonifico-no-candidate > td {
+    background: #fef2f2;
+  }
+  .bank-tx-page tr.bank-tx-bonifico-no-candidate > td:first-child {
+    box-shadow: inset 3px 0 0 0 #dc2626;
+  }
+  /* Payout piattaforma (PayPal/Stripe/Google) non riconciliato: evidenza indaco */
+  .bank-tx-page tr.bank-tx-platform-unmatched > td {
+    background: #eef2ff;
+  }
+  .bank-tx-page tr.bank-tx-platform-unmatched > td:first-child {
+    box-shadow: inset 3px 0 0 0 #4f46e5;
+  }
+</style>
+<div class="card bank-tx-page">
+  <h1>Banca</h1>
   <div class="bank-toolbar" style="display:flex; flex-direction:column; gap:0.5rem; align-items:flex-start;">
     <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
       <form method="get" action="/browse/bank_transactions" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
@@ -15,12 +115,18 @@
         <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
         <label for="q">Ricerca</label>
         <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:360px;" />
+        <label style="display:inline-flex; align-items:center; gap:0.3rem; white-space:nowrap;" title="Solo bonifici privati in entrata senza Reg PN (bloccano il commercialista)">
+          <input type="checkbox" name="only_bonifico_unmatched" value="1" {% if only_bonifico_unmatched %}checked{% endif %} />
+          Solo bonifici da riconciliare
+        </label>
         <button type="submit" class="bank-btn-soft">Filtra</button>
         <a href="{{ bank_reset_url }}" class="bank-link-soft" title="Ripristina 01/01–31/12 dell'anno in header">Anno intero</a>
       </form>
     </div>
     <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+      <a href="/upload" class="bank-link-soft">Carica estratto PDF</a>
       <a href="/bank/print?q={{ q | urlencode }}{% if bank_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}" target="_blank" class="bank-link-soft">Stampa PDF</a>
+      <a href="/bank/export.xlsx?q={{ q | urlencode }}{% if bank_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}" class="bank-link-soft">Excel</a>
       <form method="post" action="/bank/run-match" class="js-wait-form" data-wait-message="Riconciliazione banca in corso…" style="margin:0;">
         <input type="hidden" name="next_url" value="{{ bank_return_url }}" />
         <button type="submit" class="bank-btn-soft">Riconcilia banca</button>
@@ -51,11 +157,13 @@
         <input type="hidden" name="q" value="{{ q }}" />
         {% if bank_id %}<input type="hidden" name="bank_id" value="{{ bank_id }}" />{% endif %}
         {% if bank_custom_filter %}<input type="hidden" name="apply_filter" value="1" />{% endif %}
+        {% if only_bonifico_unmatched %}<input type="hidden" name="only_bonifico_unmatched" value="1" />{% endif %}
     {% if from_date %}<input type="hidden" name="from_date" value="{{ from_date }}" />{% endif %}
     {% if to_date %}<input type="hidden" name="to_date" value="{{ to_date }}" />{% endif %}
 
     <p class="muted">
       Pagina {{ page }}, {{ page_size }} righe.
+      {% if only_bonifico_unmatched %}<strong>Filtro: solo bonifici da riconciliare.</strong>{% endif %}
       {% if bank_id %}<strong>Movimento banca #{{ bank_id }}</strong> (da Klarna / riconciliazione).
       {% if rows and rows[0].reconcile_ref %} Rif. <code>{{ rows[0].reconcile_ref }}</code>.{% endif %}{% endif %}
       Ordine cronologico per data contabile (gennaio → dicembre).
@@ -64,32 +172,46 @@
       ({{ from_date }} – {{ to_date }}). Cambio anno in header → riparte da 01/01–31/12.
       {% endif %}
     </p>
-    <div style="overflow-x:auto;">
-      <table>
+    <div class="bank-tx-table-wrap">
+      <table class="bank-tx-table">
+        <colgroup>
+          <col class="bank-tx-col-n" />
+          <col class="bank-tx-col-date" />
+          <col class="bank-tx-col-date" />
+          <col class="bank-tx-col-desc" />
+          <col class="bank-tx-col-amt" />
+          <col class="bank-tx-col-amt" />
+          <col class="bank-tx-col-orders" />
+          <col class="bank-tx-col-gross" />
+          <col class="bank-tx-col-comm" />
+          <col class="bank-tx-col-delta" />
+          <col class="bank-tx-col-regpn" />
+        </colgroup>
         <thead>
           <tr>
-            <th style="width:56px;">progressivo</th>
-            <th>data_contabile</th>
-            <th>data_valuta</th>
-            <th>statement_period</th>
-            <th>description</th>
-            <th>debit</th>
-            <th>credit</th>
-            <th>ordini_shopify</th>
-            <th>reg PN</th>
+            <th class="bank-tx-col-n">N°</th>
+            <th class="bank-tx-col-date">Data contabile</th>
+            <th class="bank-tx-col-date">Data valuta</th>
+            <th class="bank-tx-col-desc">Descrizione delle operazioni</th>
+            <th class="bank-tx-col-amt">Uscite</th>
+            <th class="bank-tx-col-amt">Entrate</th>
+            <th class="bank-tx-col-orders">Ordini</th>
+            <th class="bank-tx-col-gross">Lordo ordini</th>
+            <th class="bank-tx-col-comm">Commissions</th>
+            <th class="bank-tx-col-delta">Delta</th>
+            <th class="bank-tx-col-regpn bank-ref-col">RegPN</th>
           </tr>
         </thead>
         <tbody>
         {% for row in rows %}
-          <tr id="pn-row-{{ row.id }}"{% if resume_id is defined and resume_id == row.id %} class="pn-resume-row"{% endif %}>
-            <td style="width:56px; white-space:nowrap;">{{ row.progressivo }}</td>
-            <td>{{ row.data_contabile }}</td>
-            <td>{{ row.data_valuta }}</td>
-            <td>{{ row.statement_period }}</td>
-            <td>{{ row.description }}</td>
-            <td>{{ row.debit if row.debit is not none else "" }}</td>
-            <td>{{ row.credit if row.credit is not none else "" }}</td>
-            <td>
+          <tr id="pn-row-{{ row.id }}" class="{% if resume_id is defined and resume_id == row.id %}pn-resume-row {% endif %}{% if row.bonifico_unmatched %}bank-tx-bonifico-unmatched {% endif %}{% if row.bonifico_no_candidate %}bank-tx-bonifico-no-candidate {% endif %}{% if row.platform_payout_unmatched %}bank-tx-platform-unmatched{% endif %}">
+            <td class="bank-tx-col-n">{{ row.progressivo }}</td>
+            <td class="bank-tx-col-date">{{ row.data_contabile }}</td>
+            <td class="bank-tx-col-date">{{ row.data_valuta }}</td>
+            <td class="bank-tx-col-desc">{{ row.description }}{% if row.bonifico_no_candidate %}{{ status_badge('bonifico_nessun_ordine', 'bonifico · nessun ordine', title='Bonifico privato in entrata: nessun ordine candidato trovato, riconciliazione manuale') }}{% elif row.bonifico_unmatched %}{{ status_badge('bonifico_da_riconciliare', 'bonifico da riconciliare', title='Bonifico privato in entrata non ancora riconciliato') }}{% endif %}{% if row.platform_payout_unmatched %}{{ status_badge('payout_da_riconciliare', 'payout da riconciliare', title='Payout piattaforma (PayPal/Stripe/Google) in entrata non ancora riconciliato') }}{% endif %}</td>
+            <td class="bank-tx-col-amt">{{ row.debit if row.debit is not none else "" }}</td>
+            <td class="bank-tx-col-amt">{{ row.credit if row.credit is not none else "" }}</td>
+            <td class="bank-tx-col-orders">
               {% if row.shopify_order_links %}
                 {% for oid, label in row.shopify_order_links %}
                 {% if oid %}
@@ -102,13 +224,21 @@
               <span class="muted"> (payout {{ row.shopify_payout_ids }})</span>
               {% endif %}
             </td>
+            <td class="bank-tx-col-gross">{{ row.payment_gross if row.payment_gross is not none else "" }}</td>
+            <td class="bank-tx-col-comm">{{ row.payment_commission if row.payment_commission is not none else "" }}</td>
+            <td class="bank-tx-col-delta">
+              {% if row.amount_delta %}
+              <div class="bank-tx-delta" title="{{ row.amount_delta }}">{{ row.amount_delta }}</div>
+              {% endif %}
+            </td>
             <td class="bank-ref-col">
+              {% set pn_statement_source = "bank" %}
               {% include "reg_pn_cell.html" %}
             </td>
           </tr>
         {% else %}
         <tr>
-          <td colspan="9" class="muted">Nessuna transazione nel filtro corrente (controlla le date Da/A).</td>
+          <td colspan="11" class="muted">Nessuna transazione nel filtro corrente (controlla le date Da/A).</td>
         </tr>
         {% endfor %}
         </tbody>
@@ -117,8 +247,8 @@
   </form>
 
   <div class="pager">
-    {% if has_prev %}<a href="/browse/bank_transactions?page={{ page - 1 }}&amp;page_size={{ page_size }}{% if bank_id %}&amp;bank_id={{ bank_id }}{% else %}&amp;q={{ q | urlencode }}{% endif %}{% if bank_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}">← Precedente</a>{% endif %}
-    {% if has_next %}<a href="/browse/bank_transactions?page={{ page + 1 }}&amp;page_size={{ page_size }}{% if bank_id %}&amp;bank_id={{ bank_id }}{% else %}&amp;q={{ q | urlencode }}{% endif %}{% if bank_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}">Successiva →</a>{% endif %}
+    {% if has_prev %}<a href="/browse/bank_transactions?page={{ page - 1 }}&amp;page_size={{ page_size }}{% if bank_id %}&amp;bank_id={{ bank_id }}{% else %}&amp;q={{ q | urlencode }}{% endif %}{% if bank_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}{% if only_bonifico_unmatched %}&amp;only_bonifico_unmatched=1{% endif %}">← Precedente</a>{% endif %}
+    {% if has_next %}<a href="/browse/bank_transactions?page={{ page + 1 }}&amp;page_size={{ page_size }}{% if bank_id %}&amp;bank_id={{ bank_id }}{% else %}&amp;q={{ q | urlencode }}{% endif %}{% if bank_custom_filter %}&amp;apply_filter=1&amp;from_date={{ from_date | urlencode }}&amp;to_date={{ to_date | urlencode }}{% endif %}{% if only_bonifico_unmatched %}&amp;only_bonifico_unmatched=1{% endif %}">Successiva →</a>{% endif %}
   </div>
 </div>
 {% endblock %}

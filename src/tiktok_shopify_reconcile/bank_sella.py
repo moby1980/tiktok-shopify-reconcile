@@ -90,6 +90,25 @@ def _classify_debit_credit(description: str, amount: float) -> tuple[float | Non
     return None, amount
 
 
+def is_bank_outgoing_movement(
+    description: object,
+    debit: object,
+    credit: object,
+) -> bool:
+    """True se il movimento è un'uscita (addebito), es. prelievo ATM o bonifico in uscita."""
+    try:
+        deb = float(debit) if debit is not None else 0.0
+    except (TypeError, ValueError):
+        deb = 0.0
+    try:
+        cred = float(credit) if credit is not None else 0.0
+    except (TypeError, ValueError):
+        cred = 0.0
+    if deb > 0 and cred <= 0:
+        return True
+    return False
+
+
 def parse_sella_statement_text(full_text: str) -> list[BankMovement]:
     """Parse movimenti from extracted PDF text (all pages concatenated)."""
     lines = full_text.splitlines()

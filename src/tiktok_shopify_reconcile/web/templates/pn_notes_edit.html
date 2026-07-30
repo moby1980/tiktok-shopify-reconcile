@@ -55,8 +55,12 @@
 
     <div class="pn-note-edit-meta">
       <label style="flex-direction:row; align-items:center; gap:0.35rem;">
-        <input type="checkbox" name="resolved" value="1" {% if note.resolved %}checked{% endif %} />
+        <input type="checkbox" name="resolved" value="1" class="js-pn-resolved-toggle" {% if note.resolved %}checked{% endif %} />
         Risolta
+      </label>
+      <label style="flex-direction:row; align-items:center; gap:0.35rem; color:#b91c1c;" title="Azione da fare per l'anno successivo">
+        <input type="checkbox" name="next_year_flag" value="1" {% if note.next_year_flag %}checked{% endif %} />
+        🚩 Azione anno successivo
       </label>
     </div>
 
@@ -74,7 +78,7 @@
         {% endfor %}
       </select>
     </label>
-    <label for="edit_reg_pn">Reg PN
+    <label for="edit_reg_pn">Reg PN (modificabile)
       <input id="edit_reg_pn" type="text" name="reg_pn" class="bank-input-light" value="{{ note.reg_pn }}" autocomplete="off" style="max-width:12rem;" />
     </label>
     <label for="edit_notes">Note
@@ -99,10 +103,11 @@
     </div>
   </form>
 
-  <form method="post" action="/note-pn/{{ note.id }}/delete" style="margin-top:1.5rem;" onsubmit="return confirm('Eliminare questa nota?');">
+  <form method="post" action="/note-pn/{{ note.id }}/delete" style="margin-top:1.5rem;" onsubmit="return confirm('Eliminare questa nota? Verrà cancellata da Note PN e scollegata dagli estratti.');">
     {% for key, val in return_qs.items() %}
     <input type="hidden" name="_ret_{{ key }}" value="{{ val }}" />
     {% endfor %}
+    <input type="hidden" name="next_url" value="{{ return_url }}" />
     <button type="submit" class="bank-link-soft" style="color:#dc2626;">Elimina nota</button>
   </form>
 </div>

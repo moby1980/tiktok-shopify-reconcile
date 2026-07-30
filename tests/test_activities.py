@@ -19,6 +19,7 @@ from tiktok_shopify_reconcile.activities import (
     collect_attachment_uploads,
     complete_reminder,
     create_activity,
+    delete_activity,
     delete_attachment,
     delete_note,
     list_board_activities,
@@ -64,6 +65,45 @@ class TestActivities(unittest.TestCase):
             events = list_events(conn, aid)
             self.assertGreaterEqual(len(events), 3)
             conn.close()
+
+    def test_delete_activity_removes_related_rows_and_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = self._conn(td)
+            try:
+                root = Path(td) / "data"
+                root.mkdir()
+                aid = create_activity(conn, title="Da cancellare", priority="bassa")
+                note_id, _ = add_note(conn, aid, "nota di prova")
+                add_attachments_to_event(
+                    conn,
+                    activity_id=aid,
+                    event_id=note_id,
+                    storage_root=root,
+                    uploads=[
+                        AttachmentUpload(
+                            original_name="x.txt",
+                            mime_type="text/plain",
+                            content=b"ciao",
+                        )
+                    ],
+                )
+                conn.commit()
+                att_dir = root / "activity_attachments" / str(aid)
+                self.assertTrue(att_dir.exists())
+                self.assertTrue(delete_activity(conn, aid, root))
+                conn.commit()
+                self.assertIsNone(get_activity(conn, aid))
+                self.assertEqual(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM activity_events WHERE activity_id = ?",
+                        (aid,),
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertFalse(att_dir.exists())
+                self.assertFalse(delete_activity(conn, aid, root))
+            finally:
+                conn.close()
 
     def test_activity_description_detail_only_field(self):
         with tempfile.TemporaryDirectory() as td:

@@ -1,0 +1,65 @@
+<div class="pn-note-modal-inner">
+  <header class="pn-note-modal-header">
+    <h2 id="pn-note-modal-title" class="pn-note-modal-title">
+      Nuova nota PN
+      <span class="pn-note-modal-reg">{{ source_label }} #{{ row.id }}</span>
+    </h2>
+  </header>
+
+  <dl class="pn-note-modal-meta">
+    <div><dt>Descrizione movimento</dt><dd>{{ row.description or "—" }}</dd></div>
+    {% if row.order_label %}
+    <div><dt>Ordine suggerito</dt><dd>{{ row.order_label }}{% if row.order_date %} · data {{ row.order_date_it or row.order_date }}{% endif %}{% if row.order_amount_display %} · {{ row.order_amount_display }} €{% endif %}</dd></div>
+    {% endif %}
+  </dl>
+
+  <form
+    class="js-pn-note-create-from-statement-form"
+    method="post"
+    action="{{ form_action }}"
+    style="display:flex; flex-direction:column; gap:0.65rem; margin-top:0.75rem;"
+  >
+    <input type="hidden" name="next_url" value="{{ next_url }}" />
+    <div style="display:flex; gap:0.65rem; flex-wrap:wrap;">
+      <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.85rem;">
+        Data
+        <input type="date" name="note_date" required class="bank-input-light" value="{{ row.note_date }}" />
+      </label>
+      <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.85rem;" title="Importo del movimento">
+        Importo €
+        <input type="text" name="amount" inputmode="decimal" class="bank-input-light" value="{{ row.amount_display }}" style="width:7rem;" />
+      </label>
+      <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.85rem;" title="Se vuoto: progressivo automatico dell'anno della data">
+        Reg PN
+        <input type="text" name="reg_pn" class="bank-input-light" autocomplete="off" value="{{ row.reg_iva }}" placeholder="auto → {{ next_reg_pn }}" style="width:7rem;" />
+      </label>
+      {% if row.order_date %}
+      <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.85rem;">
+        Data ordine
+        <input type="date" class="bank-input-light" value="{{ row.order_date }}" disabled title="Dal candidato ordine (solo informativo)" />
+      </label>
+      {% endif %}
+    </div>
+    <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.85rem;">
+      Descrizione
+      <textarea
+        name="notes"
+        rows="5"
+        class="bank-input-light"
+        style="width:100%; box-sizing:border-box; min-height:5rem; padding:0.45rem 0.55rem; line-height:1.45; resize:vertical; font-family:inherit;"
+        placeholder="Esito della ricerca: che fine ha fatto il pagamento…"
+        autofocus
+      ></textarea>
+    </label>
+    <label class="pn-redflag-check" style="display:inline-flex; align-items:center; gap:0.3rem; font-size:0.85rem; color:#b91c1c;" title="Azione da fare per l'anno successivo">
+      <input type="checkbox" name="next_year_flag" value="1" /> 🚩 Anno prossimo
+    </label>
+    <p class="pn-note-modal-footer" style="margin:0; display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+      <button type="submit" class="bank-btn-soft">Crea nota PN</button>
+      <button type="button" class="bank-link-soft js-pn-note-modal-cancel">Annulla</button>
+    </p>
+    <p class="muted" style="margin:0; font-size:0.8rem;">
+      Al salvataggio compare il badge PN sulla riga dell’estratto.
+    </p>
+  </form>
+</div>

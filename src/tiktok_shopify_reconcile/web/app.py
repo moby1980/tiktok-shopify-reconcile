@@ -13,9 +13,11 @@ import pandas as pd
 from urllib.parse import quote, unquote, urlencode, urlparse
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from tiktok_shopify_reconcile.bank_import import import_bank_pdf
+from tiktok_shopify_reconcile.credit_card_import import import_credit_card_file
 from tiktok_shopify_reconcile.bank_match import (
     _shopify_order_labels_from_payout_ids,
     parse_shopify_payout_ids,
@@ -50,25 +52,49 @@ from tiktok_shopify_reconcile.goodbarber_import import (
     rematch_all_goodbarber_regiva,
 )
 from tiktok_shopify_reconcile.goodbarber_suggest import enrich_payment_rows_goodbarber_suggest
+from tiktok_shopify_reconcile.order_receipt_match import (
+    bank_credit_matches_order_totals,
+)
 from tiktok_shopify_reconcile.stripe_payout_import import (
     fetch_stripe_payouts_page,
     import_stripe_payouts_csv,
     match_stripe_payouts_to_bank,
 )
+from tiktok_shopify_reconcile.shopify_payments_csv_import import (
+    import_shopify_payments_csv_exports,
+)
 from tiktok_shopify_reconcile.goodbarber_stripe_match import rematch_goodbarber_payment_chain
+from tiktok_shopify_reconcile.accounting_import import (
+    accounting_stats,
+    compute_reg_pn_diff,
+    import_accounting_directory,
+    import_accounting_xlsx,
+)
 from tiktok_shopify_reconcile.pn_notes import (
     MAX_ATTACHMENT_BYTES as PN_MAX_ATTACHMENT_BYTES,
+    STATEMENT_BROWSE_PATH,
     STATEMENT_LABELS,
+    STATEMENT_SOURCE_SLUGS,
+    STATEMENT_TABLE_BY_SLUG,
     PnNoteUpload,
     clear_pn_note_attachment,
     create_pn_note,
+    create_pn_note_from_shopify_order,
+    create_pn_note_from_statement,
     delete_pn_note,
+    ensure_pn_note_for_anomaly_statement_reg,
     get_pn_note,
     list_pn_notes,
+    next_reg_pn_for_date,
+    next_reg_pn_number,
+    normalize_statement_slug,
     parse_amount_field,
     pn_note_attachment_path,
     pn_note_ids_by_reg,
+    reg_pn_is_anomaly,
     save_pn_note_attachment,
+    search_statement_rows_by_reg,
+    sync_pn_note_reg_from_statement_reg,
     update_pn_note,
 )
 from tiktok_shopify_reconcile.activities import (
@@ -84,6 +110,7 @@ from tiktok_shopify_reconcile.activities import (
     collect_attachment_uploads,
     complete_reminder,
     create_activity,
+    delete_activity,
     delete_attachment,
     delete_note,
     event_type_label,
@@ -119,17 +146,35 @@ from tiktok_shopify_reconcile.receipts import (
 )
 from tiktok_shopify_reconcile.receipt_archive_import import (
     backfill_bank_regiva_from_index,
+    backfill_regiva_index_from_receipts,
+    backfill_shopify_orders_reg_pn_from_statements,
     effective_order_labels,
     import_receipt_archive_directory,
+    is_shopify_order_label,
     suggest_regiva_for_bank_row,
+    sync_shopify_orders_reg_pn_from_statement,
 )
 from tiktok_shopify_reconcile.bank_bonifico_suggest import (
     bonifico_suggestion_detail,
     extract_bonifico_payer_name,
     format_bonifico_order_suggestion,
+    is_platform_incoming_bonifico,
     is_private_incoming_bonifico,
-    regiva_suggest_for_bonifico_candidates,
     suggest_shopify_orders_for_bonifico,
+)
+from tiktok_shopify_reconcile.shopify_order_incasso import (
+    ShopifyOrderIncassoIndex,
+    count_shopify_senza_incasso,
+    shopify_exclude_zero_total_sql,
+    shopify_senza_incasso_sql_for_conn,
+)
+from tiktok_shopify_reconcile.bank_sella import is_bank_outgoing_movement
+from tiktok_shopify_reconcile.browse_search import (
+    bank_statement_search_exprs,
+    browse_search_like_patterns,
+    credit_card_statement_search_exprs,
+    paypal_statement_search_exprs,
+    sql_like_any,
 )
 from tiktok_shopify_reconcile.reconciliation_bookmark import (
     SOURCE_BANK,
@@ -138,6 +183,23 @@ from tiktok_shopify_reconcile.reconciliation_bookmark import (
     bookmark_view,
     save_bookmark_manual,
     update_bookmark_from_regiva_saves,
+)
+from tiktok_shopify_reconcile.registro_corrispettivi import (
+    export_registro_corrispettivi_bytes,
+    load_registro_corrispettivi,
+    registro_corrispettivi_filename,
+    registro_corrispettivi_summary,
+    registro_preview_columns,
+)
+from tiktok_shopify_reconcile.report_incassi import (
+    REPORT_COLUMNS_BY_CHANNEL,
+    apply_report_incassi_fields,
+    fee_eur_bank,
+    generate_missing_receipts_for_orders,
+    load_report_incassi_mancanti,
+    missing_receipt_order_ids_from_report_rows,
+    normalize_report_channel,
+    report_incassi_csv,
 )
 from tiktok_shopify_reconcile.tiktok import _parse_amount_eur_like
 
@@ -153,6 +215,13 @@ from tiktok_shopify_reconcile.gls_labelservice import (
     list_sped_on_gls,
     mark_label_created,
     save_label_pdf,
+)
+from tiktok_shopify_reconcile.gls_disagiati import count_disagiati, import_gls_disagiati_pdf
+from tiktok_shopify_reconcile.gls_monitor import (
+    fetch_monitor_page,
+    monitor_stats,
+    set_monitor_hidden,
+    sync_gls_shipment_monitor,
 )
 from tiktok_shopify_reconcile.shipping import (
     FORM_FIELDS as SHIPPING_FORM_FIELDS,
@@ -341,6 +410,7 @@ from tiktok_shopify_reconcile.work_year import (
     WORK_YEAR_COOKIE_MAX_AGE,
     WORK_YEAR_COOKIE_NAME,
     append_work_year_query,
+    append_report_incassi_query,
     apply_browse_filter_cookies,
     bank_browse_dates,
     browse_filter_cookie_name,
@@ -352,8 +422,13 @@ from tiktok_shopify_reconcile.work_year import (
     next_url_after_work_year_change,
     normalize_browse_date,
     query_dates_fully_within_work_year,
+    report_incassi_dates,
+    report_incassi_skip_work_year,
     saved_browse_query,
     work_year_bounds,
+    work_year_nav_url,
+    work_year_skip_filter_url,
+    REPORT_INCASSI_MOSTRA_TUTTI_QS,
 )
 
 BROWSE_FILTER_TABLE_SECTION = {
@@ -397,12 +472,13 @@ def _activity_status_label(status: str | None) -> str:
 templates.env.globals["activity_priority_label"] = _activity_priority_label
 templates.env.globals["activity_status_label"] = _activity_status_label
 templates.env.globals["activity_event_type_label"] = event_type_label
+templates.env.globals["reg_pn_is_anomaly"] = reg_pn_is_anomaly
 
 
 def _work_year_template_context(request: Request) -> dict[str, object]:
     wy = get_work_year_from_request(request)
-    skip = browse_skip_work_year_cookie(request)
     path = request.url.path.rstrip("/")
+    skip = browse_skip_work_year_cookie(request)
     if path.endswith("/browse/bank_transactions"):
         fd, td, _ = bank_browse_dates(request, section="bank")
     elif path.endswith("/browse/paypal_transactions"):
@@ -415,6 +491,15 @@ def _work_year_template_context(request: Request) -> dict[str, object]:
             (request.query_params.get("from_date") or "").strip() or None,
             (request.query_params.get("to_date") or "").strip() or None,
         )
+    elif path.endswith("/report/incassi"):
+        skip = report_incassi_skip_work_year(request)
+        section = {
+            "bank": "bank",
+            "paypal": "paypal",
+            "card": "credit_card",
+            "mancanti": "report_incassi_mancanti",
+        }.get(normalize_report_channel(request.query_params.get("canale")), "bank")
+        fd, td, _ = report_incassi_dates(request, section=section)
     else:
         fd, td = effective_browse_dates(
             request,
@@ -427,6 +512,18 @@ def _work_year_template_context(request: Request) -> dict[str, object]:
         "work_year_filter_active": wy is not None and not skip,
         "work_year_from_date": fd or "",
         "work_year_to_date": td or "",
+        "work_year_receipts_url": work_year_nav_url(
+            "/receipts", request, query={"page_size": "50"}
+        ),
+        "work_year_report_incassi_url": work_year_nav_url(
+            "/report/incassi", request, query={"canale": "bank"}
+        ),
+        "work_year_registro_corrispettivi_url": work_year_nav_url(
+            "/registro-corrispettivi",
+            request,
+            query={"year": str(wy)} if wy is not None else {},
+        ),
+        "work_year_skip_url": work_year_skip_filter_url(request),
     }
 
 
@@ -650,11 +747,41 @@ def _shopify_order_id_from_reconcile_ref(ref: object) -> int | None:
     return ids[0] if ids else None
 
 
+def _shopify_order_id_by_order_name(
+    conn: sqlite3.Connection, order_name: str
+) -> int | None:
+    """Risolve ``shopify_orders.shopify_order_id`` da etichetta (es. VS-1132 / #1132)."""
+    name = str(order_name or "").strip()
+    if not name:
+        return None
+    row = conn.execute(
+        """
+        SELECT shopify_order_id
+        FROM shopify_orders
+        WHERE TRIM(COALESCE(order_label, '')) = ?
+           OR TRIM(COALESCE(order_name, '')) = ?
+        ORDER BY shopify_order_id DESC
+        LIMIT 1
+        """,
+        (name, name),
+    ).fetchone()
+    if not row:
+        return None
+    try:
+        return int(str(row[0]).strip())
+    except (TypeError, ValueError):
+        return None
+
+
 def _shopify_order_links_from_payout_ids(
     db_path: Path,
     payout_ids: list[str],
 ) -> list[tuple[int, str]]:
-    """Link ordine da righe ``shopify_payout_transactions`` (match payout SP:)."""
+    """Link ordine da righe ``shopify_payout_transactions`` (match payout SP:).
+
+    Gli export CSV VS spesso hanno ``order_name`` senza ``shopify_order_id``:
+    in quel caso risolviamo l'id da ``shopify_orders``.
+    """
     if not payout_ids:
         return []
     conn = sqlite3.connect(db_path)
@@ -670,27 +797,30 @@ def _shopify_order_links_from_payout_ids(
             SELECT DISTINCT shopify_order_id, order_name
             FROM shopify_payout_transactions
             WHERE shopify_payout_id IN ({placeholders})
-              AND shopify_order_id IS NOT NULL
-              AND TRIM(CAST(shopify_order_id AS TEXT)) != ''
             ORDER BY order_name, shopify_order_id
             """,
             payout_ids,
         ).fetchall()
+        out: list[tuple[int, str]] = []
+        seen: set[int] = set()
+        for oid_raw, order_name in rows:
+            label = str(order_name).strip() if order_name else ""
+            oid: int | None = None
+            raw = str(oid_raw).strip() if oid_raw is not None else ""
+            if raw:
+                try:
+                    oid = int(raw)
+                except (TypeError, ValueError):
+                    oid = None
+            if oid is None and label:
+                oid = _shopify_order_id_by_order_name(conn, label)
+            if oid is None or oid in seen:
+                continue
+            seen.add(oid)
+            out.append((oid, label or f"#{oid}"))
+        return out
     finally:
         conn.close()
-    out: list[tuple[int, str]] = []
-    seen: set[int] = set()
-    for oid_raw, order_name in rows:
-        try:
-            oid = int(str(oid_raw).strip())
-        except (TypeError, ValueError):
-            continue
-        if oid in seen:
-            continue
-        seen.add(oid)
-        label = str(order_name).strip() if order_name else f"#{oid}"
-        out.append((oid, label))
-    return out
 
 
 def _payout_ids_for_bank_order_links(
@@ -710,12 +840,76 @@ def _payout_ids_for_bank_order_links(
     )
 
 
+def _looks_like_tiktok_payment_id(part: str) -> bool:
+    s = str(part or "").strip()
+    return bool(s) and s.isdigit() and len(s) >= 10
+
+
+def _parse_tiktok_payment_ids_from_bank(
+    reconcile_ref: object,
+    tiktok_payment_ids: object,
+) -> list[str]:
+    """Payment ID TikTok da colonna DB o da ``TT:<payment_id>`` in reconcile_ref."""
+    out: list[str] = []
+    seen: set[str] = set()
+    raw = str(tiktok_payment_ids or "").strip()
+    if raw:
+        for part in raw.split("|"):
+            p = part.strip()
+            if p and p not in seen:
+                seen.add(p)
+                out.append(p)
+        return out
+    ref = str(reconcile_ref or "").strip()
+    if not ref.upper().startswith("TT:"):
+        return []
+    body = ref[3:].strip()
+    if not body or body.upper().startswith("ORDER="):
+        return []
+    for part in body.split("|"):
+        p = part.strip()
+        if not p or p in seen or not _looks_like_tiktok_payment_id(p):
+            continue
+        seen.add(p)
+        out.append(p)
+    return out
+
+
+def _shopify_order_links_from_tiktok_payment_ids(
+    conn: sqlite3.Connection,
+    payment_ids: list[str],
+) -> list[tuple[int, str]]:
+    """Ordini Shopify collegati a pagamenti TikTok batch (payment_id → tiktok_order_id)."""
+    if not payment_ids:
+        return []
+    payment_to_orders = _load_tiktok_payment_to_order_ids(conn)
+    tt_ids: list[str] = []
+    seen_tid: set[str] = set()
+    for pid in payment_ids:
+        for tid in payment_to_orders.get(pid, []):
+            if tid not in seen_tid:
+                seen_tid.add(tid)
+                tt_ids.append(tid)
+    if not tt_ids:
+        return []
+    sh_by_tid = _shopify_orders_by_tiktok_ids(conn, tt_ids)
+    out: list[tuple[int, str]] = []
+    seen_sid: set[int] = set()
+    for tid in tt_ids:
+        for sid, lab in sh_by_tid.get(tid, []):
+            if sid not in seen_sid:
+                seen_sid.add(sid)
+                out.append((sid, lab))
+    return out
+
+
 def _shopify_order_links_for_bank_row(
     db_path: Path,
     *,
     reconcile_ref: str,
     shopify_payout_ids: str | None,
     shopify_order_labels: str | None,
+    tiktok_payment_ids: str | None = None,
 ) -> list[tuple[int, str]]:
     """Collegamenti cliccabili: ordini SH: e ordini nei payout SP:."""
     ref = reconcile_ref or ""
@@ -735,6 +929,18 @@ def _shopify_order_links_for_bank_row(
             seen_ids.add(oid)
             links.append((oid, label))
     if links:
+        return links
+    tt_pids = _parse_tiktok_payment_ids_from_bank(ref, tiktok_payment_ids)
+    if tt_pids:
+        conn = sqlite3.connect(db_path)
+        try:
+            tt_links = _shopify_order_links_from_tiktok_payment_ids(conn, tt_pids)
+        finally:
+            conn.close()
+        if tt_links:
+            return tt_links
+    ref_u = str(reconcile_ref or "").strip().upper()
+    if ref_u.startswith("TT:") and "SH:" not in ref_u:
         return links
     # Solo testo salvato (es. backfill parziale): mostra etichette senza link
     if shopify_order_labels and str(shopify_order_labels).strip():
@@ -858,13 +1064,8 @@ SHOPIFY_UI_DATE_KEYS: frozenset[str] = frozenset(
 
 
 def _shopify_date_only_display(value: object) -> object:
-    """Es. 2026-05-09 16:35:38 +0200 o ISO completo → 09/05/2026."""
-    if value is None:
-        return None
-    s = str(value).strip()
-    if len(s) >= 10 and s[4] == "-" and s[7] == "-":
-        return _format_iso_date_to_it(s[:10])
-    return value
+    """Es. 2026-05-25T00:00:00Z, 2026-05-09 16:35:38 +0200 → 09/05/2026."""
+    return _browse_datetime_cell_to_it(value)
 
 
 def _parse_optional_float(s: str) -> float | None:
@@ -880,7 +1081,7 @@ def _parse_optional_float(s: str) -> float | None:
 # Intestazioni tabella browse Shopify (compatte)
 # Colonne DB da non mostrare nel browse (nome/link già in prima colonna o ridondanti).
 SHOPIFY_BROWSE_HIDE_COLS: frozenset[str] = frozenset(
-    {"order_name", "order_label", "export_source"}
+    {"order_name", "order_label", "export_source", "reg_iva"}
 )
 
 TIKTOK_BROWSE_HIDE_COLS: frozenset[str] = frozenset({"export_source"})
@@ -974,6 +1175,8 @@ def _tiktok_sql_date_compare_expr(col: str) -> str:
         "statement_date",
         "payment_initiation_date",
         "payment_completion_date",
+        "recon_payment_initiation_date",
+        "recon_payment_date",
     ):
         return f"substr(replace({q}, '/', '-'), 1, 10)"
     return q
@@ -1281,6 +1484,71 @@ def _aggregate_tiktok_order_economics(
     return out
 
 
+def _tiktok_payment_id_cmp_sql(col: str = "payment_id") -> str:
+    q = quote_ident(col)
+    return (
+        f"TRIM(REPLACE(REPLACE(CAST({q} AS TEXT), char(9), ''), ' ', ''))"
+    )
+
+
+def _load_tiktok_payment_to_order_ids(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """``payment_id`` (batch TikTok) → elenco ``tiktok_order_id`` da order details."""
+    cur = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tiktok_order_details'",
+    )
+    if cur.fetchone() is None:
+        return {}
+    od_cols = {r[1] for r in conn.execute("PRAGMA table_info(tiktok_order_details)").fetchall()}
+    if "payment_id" not in od_cols or "tiktok_order_id" not in od_cols:
+        return {}
+    pid_cmp = _tiktok_payment_id_cmp_sql("payment_id")
+    tid_cmp = _tiktok_payment_id_cmp_sql("tiktok_order_id")
+    out: dict[str, list[str]] = {}
+    seen: dict[str, set[str]] = {}
+    for row in conn.execute(
+        f"""
+        SELECT {pid_cmp} AS pid, {tid_cmp} AS tid
+        FROM {quote_ident('tiktok_order_details')}
+        WHERE {pid_cmp} != '' AND {tid_cmp} != ''
+        """
+    ):
+        pid, tid = str(row[0] or "").strip(), str(row[1] or "").strip()
+        if not pid or not tid:
+            continue
+        seen.setdefault(pid, set()).add(tid)
+    for pid, tids in seen.items():
+        out[pid] = sorted(tids)
+    return out
+
+
+def _aggregate_tiktok_payment_economics(
+    linked_oids: list[str],
+    agg: dict[str, dict[str, object]],
+) -> dict[str, object]:
+    """Somma totali ordine/fee su tutti gli ordini TT nello stesso pagamento batch."""
+    order_gross = 0.0
+    fee_sum = 0.0
+    n_lines = 0
+    have_gross = False
+    for oid in linked_oids:
+        a = agg.get(oid)
+        if not a:
+            continue
+        og = a.get("order_gross")
+        if og is not None:
+            order_gross += float(og)
+            have_gross = True
+        fee_sum += float(a.get("fee_sum") or 0.0)
+        n_lines += int(a.get("lines") or 0)
+    expected = round(order_gross - fee_sum, 2) if have_gross else None
+    return {
+        "order_gross": round(order_gross, 2) if have_gross else None,
+        "fee_sum": round(fee_sum, 2),
+        "expected_net": expected,
+        "lines": n_lines,
+    }
+
+
 def _fetch_tiktok_payments_browse(
     db_path: Path,
     *,
@@ -1299,7 +1567,7 @@ def _fetch_tiktok_payments_browse(
         "ID Shopify",
         "Ordine SH",
         "ID pag. TT",
-        "Data avvio pag.",
+        "Emesso",
         "Data pag.",
         "Importo pag.",
         "Tot. ordine",
@@ -1363,6 +1631,22 @@ def _fetch_tiktok_payments_browse(
                     )
                     or_parts.append(w_pid_eq)
                     or_params.append(compact)
+            if have_orders and "payment_id" in od_cols:
+                tid_cmp_od = _tiktok_payment_id_cmp_sql("tiktok_order_id")
+                pid_cmp_od = _tiktok_payment_id_cmp_sql("payment_id")
+                pid_cmp_pay = _tiktok_payment_id_cmp_sql("tiktok_payment_id")
+                detail_w = [f"{tid_cmp_od} LIKE ?"]
+                detail_p: list[object] = [qpat]
+                if compact.isdigit():
+                    detail_w.append(f"{tid_cmp_od} = ?")
+                    detail_p.append(compact)
+                or_parts.append(
+                    f"{pid_cmp_pay} IN ("
+                    f"SELECT DISTINCT {pid_cmp_od} FROM {quote_ident('tiktok_order_details')} "
+                    f"WHERE {pid_cmp_od} != '' AND ({' OR '.join(detail_w)})"
+                    f")"
+                )
+                or_params.extend(detail_p)
             where_parts.append("(" + " OR ".join(or_parts) + ")")
             params.extend(or_params)
         pay_date_col = "recon_payment_date" if "recon_payment_date" in pay_cols else None
@@ -1396,11 +1680,25 @@ def _fetch_tiktok_payments_browse(
         has_next = len(raw) > limit
         raw = raw[:limit]
         pidx = {c: i for i, c in enumerate(pay_cols)}
-        oids = []
+        payment_to_orders = _load_tiktok_payment_to_order_ids(conn)
+        oids: list[str] = []
         for r in raw:
             oid = str(r[pidx["tiktok_order_id"]]).strip() if r[pidx["tiktok_order_id"]] is not None else ""
+            if not oid:
+                pay_key = ""
+                if "tiktok_payment_id" in pidx and r[pidx["tiktok_payment_id"]] is not None:
+                    pay_key = str(r[pidx["tiktok_payment_id"]]).strip()
+                elif "payment_id" in pidx and r[pidx["payment_id"]] is not None:
+                    pay_key = str(r[pidx["payment_id"]]).strip()
+                linked = payment_to_orders.get(pay_key, [])
+                if linked:
+                    oid = linked[0]
             if oid:
                 oids.append(oid)
+        for linked in payment_to_orders.values():
+            for tid in linked:
+                if tid not in oids:
+                    oids.append(tid)
         agg: dict[str, dict[str, object]] = {}
         if have_orders and oids:
             placeholders = ",".join("?" * len(oids))
@@ -1420,6 +1718,23 @@ def _fetch_tiktok_payments_browse(
         out_rows: list[tuple[object, ...]] = []
         for r in raw:
             oid = str(r[pidx["tiktok_order_id"]]).strip() if r[pidx["tiktok_order_id"]] is not None else ""
+            pay_id_disp: object = "—"
+            pay_key = ""
+            if "tiktok_payment_id" in pidx:
+                raw_pid = r[pidx["tiktok_payment_id"]]
+                if raw_pid is not None and str(raw_pid).strip():
+                    pay_key = str(raw_pid).strip()
+                    pay_id_disp = pay_key
+            elif "payment_id" in pidx:
+                raw_pid = r[pidx["payment_id"]]
+                if raw_pid is not None and str(raw_pid).strip():
+                    pay_key = str(raw_pid).strip()
+                    pay_id_disp = pay_key
+            linked_oids = payment_to_orders.get(pay_key, [])
+            if not oid and linked_oids:
+                oid = linked_oids[0]
+            oids_for_agg = linked_oids if linked_oids else ([oid] if oid else [])
+
             pay_date = r[pidx["recon_payment_date"]] if "recon_payment_date" in pidx else None
             pay_amt_raw = r[pidx["recon_payment_amount"]] if "recon_payment_amount" in pidx else None
             pay_amt = _parse_amount_eur_like(pay_amt_raw)
@@ -1427,16 +1742,6 @@ def _fetch_tiktok_payments_browse(
             if pay_date is not None:
                 d = _browse_datetime_cell_to_it(pay_date)
                 pay_date_disp = str(d) if d is not None else str(pay_date).strip()[:10]
-
-            pay_id_disp: object = "—"
-            if "tiktok_payment_id" in pidx:
-                raw_pid = r[pidx["tiktok_payment_id"]]
-                if raw_pid is not None and str(raw_pid).strip():
-                    pay_id_disp = str(raw_pid).strip()
-            elif "payment_id" in pidx:
-                raw_pid = r[pidx["payment_id"]]
-                if raw_pid is not None and str(raw_pid).strip():
-                    pay_id_disp = str(raw_pid).strip()
 
             init_src = None
             if "recon_payment_initiation_date" in pidx:
@@ -1448,7 +1753,7 @@ def _fetch_tiktok_payments_browse(
                 d0 = _browse_datetime_cell_to_it(init_src)
                 init_disp = str(d0) if d0 is not None else str(init_src).strip()[:16]
 
-            a = agg.get(oid, {})
+            a = _aggregate_tiktok_payment_economics(oids_for_agg, agg)
             og = a.get("order_gross")
             fs = float(a.get("fee_sum") or 0.0)
             exp = a.get("expected_net")
@@ -1461,7 +1766,13 @@ def _fetch_tiktok_payments_browse(
             delta_disp: object
             nlines_disp: object = nlines if nlines else "—"
 
-            sh_list = sh_by_tid.get(_normalize_tiktok_order_id(oid), [])
+            sh_list: list[tuple[int, str]] = []
+            seen_sh: set[int] = set()
+            for link_oid in oids_for_agg:
+                for sid, slabel in sh_by_tid.get(_normalize_tiktok_order_id(link_oid), []):
+                    if sid not in seen_sh:
+                        seen_sh.add(sid)
+                        sh_list.append((sid, slabel))
             if len(sh_list) == 1:
                 sh_sid: object = sh_list[0][0]
                 sh_lbl: object = sh_list[0][1]
@@ -1571,9 +1882,9 @@ def _fetch_shopify_payments_browse(
               ) AS order_names
             FROM {quote_ident('shopify_payments')} p
             {wsql}
-            ORDER BY (p.{quote_ident('recon_payout_date')} IS NULL),
-              p.{quote_ident('recon_payout_date')} DESC,
-              p.{quote_ident('shopify_payout_id')} DESC
+            ORDER BY (COALESCE(p.{quote_ident('recon_payout_date')}, substr(p.{quote_ident('issued_at')}, 1, 10)) IS NULL),
+              COALESCE(p.{quote_ident('recon_payout_date')}, substr(p.{quote_ident('issued_at')}, 1, 10)) ASC,
+              p.{quote_ident('shopify_payout_id')} ASC
             LIMIT ? OFFSET ?
             """,
             [*params, limit + 1, offset],
@@ -1591,7 +1902,7 @@ def _fetch_shopify_payments_browse(
         date_indexes = {i for i, c in enumerate(cols) if c in SHOPIFY_UI_DATE_KEYS}
         if date_indexes:
             rows = [
-                tuple(_format_iso_date_to_it(cell) if i in date_indexes else cell for i, cell in enumerate(row))
+                tuple(_shopify_date_only_display(cell) if i in date_indexes else cell for i, cell in enumerate(row))
                 for row in rows
             ]
     finally:
@@ -1644,8 +1955,8 @@ def _fetch_shopify_payout_transactions_browse(
             SELECT * FROM {quote_ident('shopify_payout_transactions')}
             {wsql}
             ORDER BY ({quote_ident('transaction_date')} IS NULL),
-              {quote_ident('transaction_date')} DESC,
-              {quote_ident('balance_transaction_id')} DESC
+              {quote_ident('transaction_date')} ASC,
+              {quote_ident('balance_transaction_id')} ASC
             LIMIT ? OFFSET ?
             """,
             [*params, limit + 1, offset],
@@ -1685,12 +1996,26 @@ def _fetch_shopify_payout_transactions_browse(
         date_indexes = {i for i, c in enumerate(cols) if c in SHOPIFY_UI_DATE_KEYS}
         if date_indexes:
             rows = [
-                tuple(_format_iso_date_to_it(cell) if i in date_indexes else cell for i, cell in enumerate(row))
+                tuple(_shopify_date_only_display(cell) if i in date_indexes else cell for i, cell in enumerate(row))
                 for row in rows
             ]
     finally:
         conn.close()
     return cols, rows, has_next
+
+
+def _browse_text_query_clause(query: str, field_exprs: list[str]) -> tuple[str, list[str]]:
+    """WHERE (field1 LIKE … OR field2 LIKE …) con virgola/punto negli importi."""
+    patterns = browse_search_like_patterns(query)
+    if not patterns:
+        patterns = [f"%{query.strip()}%"]
+    parts: list[str] = []
+    params: list[str] = []
+    for expr in field_exprs:
+        sql, ps = sql_like_any(expr, patterns)
+        parts.append(sql)
+        params.extend(ps)
+    return "(" + " OR ".join(parts) + ")", params
 
 
 def _fetch_bank_transactions_page(
@@ -1719,24 +2044,12 @@ def _fetch_bank_transactions_page(
                 where_parts.append("substr(booking_date, 1, 10) <= ?")
                 params.append(to_date.strip()[:10])
         if query and bank_id is None:
-            q = f"%{query}%"
-            where_parts.append(
-                """(
-              booking_date LIKE ? OR
-              value_date LIKE ? OR
-              COALESCE(statement_period, '') LIKE ? OR
-              COALESCE(description, '') LIKE ? OR
-              COALESCE(reconcile_ref, '') LIKE ? OR
-              COALESCE(reg_iva, '') LIKE ? OR
-              COALESCE(shopify_order_labels, '') LIKE ? OR
-              COALESCE(tiktok_payment_ids, '') LIKE ? OR
-              COALESCE(shopify_payout_ids, '') LIKE ? OR
-              CAST(COALESCE(tiktok_fee_amount, '') AS TEXT) LIKE ? OR
-              CAST(COALESCE(debit, '') AS TEXT) LIKE ? OR
-              CAST(COALESCE(credit, '') AS TEXT) LIKE ?
-            )"""
+            clause, q_params = _browse_text_query_clause(
+                query,
+                bank_statement_search_exprs(),
             )
-            params.extend([q] * 12)
+            where_parts.append(clause)
+            params.extend(q_params)
         where = (" WHERE " + " AND ".join(where_parts)) if where_parts else ""
         cur = conn.execute(
             f"""
@@ -1812,23 +2125,12 @@ def _fetch_paypal_transactions_page(
             where_parts.append("substr(booking_date, 1, 10) <= ?")
             params.append(to_date.strip()[:10])
         if query:
-            q = f"%{query}%"
-            where_parts.append(
-                """(
-              booking_date LIKE ? OR
-              value_date LIKE ? OR
-              COALESCE(description, '') LIKE ? OR
-              COALESCE(reconcile_ref, '') LIKE ? OR
-              COALESCE(reg_iva, '') LIKE ? OR
-              COALESCE(shopify_order_labels, '') LIKE ? OR
-              COALESCE(invoice_id, '') LIKE ? OR
-              COALESCE(paypal_transaction_id, '') LIKE ? OR
-              COALESCE(transaction_event_code, '') LIKE ? OR
-              CAST(COALESCE(debit, '') AS TEXT) LIKE ? OR
-              CAST(COALESCE(credit, '') AS TEXT) LIKE ?
-            )"""
+            clause, q_params = _browse_text_query_clause(
+                query,
+                paypal_statement_search_exprs(),
             )
-            params.extend([q] * 11)
+            where_parts.append(clause)
+            params.extend(q_params)
         where = (" WHERE " + " AND ".join(where_parts)) if where_parts else ""
         cur = conn.execute(
             f"""
@@ -1889,22 +2191,12 @@ def _fetch_credit_card_transactions_page(
             where_parts.append("substr(operation_date, 1, 10) <= ?")
             params.append(td)
         if query:
-            q = f"%{query}%"
-            where_parts.append(
-                """(
-              operation_date LIKE ? OR
-              booking_date LIKE ? OR
-              card_reference LIKE ? OR
-              COALESCE(description, '') LIKE ? OR
-              COALESCE(reconcile_ref, '') LIKE ? OR
-              COALESCE(reg_iva, '') LIKE ? OR
-              COALESCE(currency_original, '') LIKE ? OR
-              CAST(amount_eur AS TEXT) LIKE ? OR
-              CAST(COALESCE(debit, '') AS TEXT) LIKE ? OR
-              CAST(COALESCE(credit, '') AS TEXT) LIKE ?
-            )"""
+            clause, q_params = _browse_text_query_clause(
+                query,
+                credit_card_statement_search_exprs(),
             )
-            params.extend([q] * 10)
+            where_parts.append(clause)
+            params.extend(q_params)
         where = (" WHERE " + " AND ".join(where_parts)) if where_parts else ""
         cur = conn.execute(
             f"""
@@ -2121,20 +2413,29 @@ def _fetch_shopify_orders_browse(
     total_min: float | None,
     total_max: float | None,
     omit_columns: frozenset[str],
-) -> tuple[list[str], list[tuple[object, object, object, tuple]], bool]:
+    filter_senza_incasso: bool = False,
+    include_zero_total: bool = False,
+) -> tuple[
+    list[str],
+    list[tuple[object, object, object, object, bool, dict[str, object], bool, tuple]],
+    bool,
+    int,
+]:
     """
-    Colonne: Dettaglio (link), Data ordine, poi il resto della tabella.
-    Ogni riga: (shopify_order_id, etichetta link, data_it o —, tuple altre celle).
+    Colonne: Dettaglio, Data, Reg PN, Associato, Incasso, poi il resto.
+    Ogni riga: (shopify_order_id, etichetta, data_it, reg_pn, associato, incasso, senza_incasso, tuple rest).
     """
     conn = sqlite3.connect(db_path)
     try:
         ensure_shopify_table(conn)
         conn.commit()
+        ensure_extended_schema(conn)
+        backfill_shopify_orders_reg_pn_from_statements(conn)
         cur = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shopify_orders'",
         )
         if cur.fetchone() is None:
-            return ["Ordine", "Data"], [], False
+            return ["Ordine", "Data", "Reg PN", "Associato", "Incasso"], [], False, 0
         cols_all = [r[1] for r in conn.execute("PRAGMA table_info(shopify_orders)").fetchall()]
         col_idx = {c: i for i, c in enumerate(cols_all)}
         rest = [
@@ -2147,6 +2448,7 @@ def _fetch_shopify_orders_browse(
         priority = (
             "payment_method",
             "paid_at",
+            "customer_name",
             "total_sales",
             "subtotal",
             "shipping_amount",
@@ -2166,10 +2468,10 @@ def _fetch_shopify_orders_browse(
         where_parts: list[str] = ["1 = 1"]
         params: list[object] = []
         if from_date and from_date.strip() and "order_date" in col_idx:
-            where_parts.append(f"{quote_ident('order_date')} >= ?")
+            where_parts.append(f"o.{quote_ident('order_date')} >= ?")
             params.append(from_date.strip()[:10])
         if to_date and to_date.strip() and "order_date" in col_idx:
-            where_parts.append(f"{quote_ident('order_date')} <= ?")
+            where_parts.append(f"o.{quote_ident('order_date')} <= ?")
             params.append(to_date.strip()[:10])
         if order_search and order_search.strip():
             qpat = _normalize_order_search_pattern(order_search)
@@ -2189,11 +2491,11 @@ def _fetch_shopify_orders_browse(
                 qc = quote_ident(col_name)
                 if as_cast_int:
                     or_sql.append(
-                        "REPLACE(REPLACE(CAST(" + qc + " AS TEXT), char(9), ''), ' ', '') LIKE ?"
+                        "REPLACE(REPLACE(CAST(o." + qc + " AS TEXT), char(9), ''), ' ', '') LIKE ?"
                     )
                 else:
                     or_sql.append(
-                        "REPLACE(REPLACE(COALESCE(" + qc + ", ''), char(9), ''), ' ', '') LIKE ?"
+                        "REPLACE(REPLACE(COALESCE(o." + qc + ", ''), char(9), ''), ' ', '') LIKE ?"
                     )
                 params.append(qpat)
             compact = re.sub(r"[\s\t]+", "", order_search.strip())
@@ -2201,13 +2503,13 @@ def _fetch_shopify_orders_browse(
                 if "tiktok_order_id" in col_idx:
                     qc = quote_ident("tiktok_order_id")
                     or_sql.append(
-                        f"TRIM(REPLACE(REPLACE(COALESCE({qc}, ''), char(9), ''), ' ', '')) = ?"
+                        f"TRIM(REPLACE(REPLACE(COALESCE(o.{qc}, ''), char(9), ''), ' ', '')) = ?"
                     )
                     params.append(compact)
                 if "shopify_order_id" in col_idx and len(compact) <= 12:
                     try:
                         sid = int(compact)
-                        or_sql.append(f"{quote_ident('shopify_order_id')} = ?")
+                        or_sql.append(f"o.{quote_ident('shopify_order_id')} = ?")
                         params.append(sid)
                     except ValueError:
                         pass
@@ -2215,26 +2517,35 @@ def _fetch_shopify_orders_browse(
                 where_parts.append("(" + " OR ".join(or_sql) + ")")
         if total_min is not None and "total_sales" in col_idx:
             where_parts.append(
-                f"({quote_ident('total_sales')} IS NOT NULL AND "
-                f"{quote_ident('total_sales')} >= ?)"
+                f"(o.{quote_ident('total_sales')} IS NOT NULL AND "
+                f"o.{quote_ident('total_sales')} >= ?)"
             )
             params.append(total_min)
         if total_max is not None and "total_sales" in col_idx:
             where_parts.append(
-                f"({quote_ident('total_sales')} IS NOT NULL AND "
-                f"{quote_ident('total_sales')} <= ?)"
+                f"(o.{quote_ident('total_sales')} IS NOT NULL AND "
+                f"o.{quote_ident('total_sales')} <= ?)"
             )
             params.append(total_max)
+        if not include_zero_total and "total_sales" in col_idx:
+            where_parts.append(shopify_exclude_zero_total_sql("o"))
+        count_where_parts = list(where_parts)
+        count_params = list(params)
+        senza_incasso_count = count_shopify_senza_incasso(
+            conn, where_parts=count_where_parts, params=count_params
+        )
+        if filter_senza_incasso:
+            where_parts.append(shopify_senza_incasso_sql_for_conn(conn, "o"))
         if "order_date" in col_idx:
             order_clause = (
-                f"ORDER BY ({quote_ident('order_date')} IS NULL), "
-                f"{quote_ident('order_date')} DESC, {quote_ident('shopify_order_id')} DESC"
+                f"ORDER BY (o.{quote_ident('order_date')} IS NULL), "
+                f"o.{quote_ident('order_date')} ASC, o.{quote_ident('shopify_order_id')} ASC"
             )
         else:
-            order_clause = f"ORDER BY {quote_ident('shopify_order_id')} DESC"
+            order_clause = f"ORDER BY o.{quote_ident('shopify_order_id')} ASC"
         where_sql = " AND ".join(where_parts)
         sql = (
-            f"SELECT {select_list} FROM {quote_ident('shopify_orders')} "
+            f"SELECT {select_list} FROM {quote_ident('shopify_orders')} AS o "
             f"WHERE {where_sql} {order_clause} LIMIT ? OFFSET ?"
         )
         params.extend([limit + 1, offset])
@@ -2242,6 +2553,62 @@ def _fetch_shopify_orders_browse(
         raw_rows = cur.fetchall()
         has_next = len(raw_rows) > limit
         raw_rows = raw_rows[:limit]
+
+        ensure_extended_schema(conn)
+        order_ids = [int(r[col_idx["shopify_order_id"]]) for r in raw_rows]
+        reg_pn_by_oid: dict[int, str] = {}
+        if order_ids:
+            placeholders = ",".join("?" * len(order_ids))
+            for oid, reg in conn.execute(
+                f"""
+                SELECT shopify_order_id, reg_iva
+                FROM {quote_ident('shopify_orders')}
+                WHERE shopify_order_id IN ({placeholders})
+                """,
+                order_ids,
+            ).fetchall():
+                if reg is not None and str(reg).strip():
+                    reg_pn_by_oid[int(oid)] = str(reg).strip()
+
+        order_rows_for_incasso: list[dict[str, object]] = []
+        for r in raw_rows:
+            order_rows_for_incasso.append(
+                {
+                    "shopify_order_id": int(r[col_idx["shopify_order_id"]]),
+                    "payment_method": r[col_idx["payment_method"]]
+                    if "payment_method" in col_idx
+                    else None,
+                    "financial_status": r[col_idx["financial_status"]]
+                    if "financial_status" in col_idx
+                    else None,
+                    "paid_at": r[col_idx["paid_at"]] if "paid_at" in col_idx else None,
+                    "total_sales": r[col_idx["total_sales"]]
+                    if "total_sales" in col_idx
+                    else None,
+                    "customer_name": r[col_idx["customer_name"]]
+                    if "customer_name" in col_idx
+                    else None,
+                    "shipping_name": r[col_idx["shipping_name"]]
+                    if "shipping_name" in col_idx
+                    else None,
+                    "shipping_amount": r[col_idx["shipping_amount"]]
+                    if "shipping_amount" in col_idx
+                    else None,
+                    "shipping_method": r[col_idx["shipping_method"]]
+                    if "shipping_method" in col_idx
+                    else None,
+                    "tiktok_order_id": r[col_idx["tiktok_order_id"]]
+                    if "tiktok_order_id" in col_idx
+                    else None,
+                    "reg_iva": reg_pn_by_oid.get(int(r[col_idx["shopify_order_id"]]))
+                    or (
+                        r[col_idx["reg_iva"]]
+                        if "reg_iva" in col_idx and r[col_idx["reg_iva"]] is not None
+                        else None
+                    ),
+                }
+            )
+        incasso_index = ShopifyOrderIncassoIndex.load(conn, order_rows_for_incasso)
 
         def label_for(r: tuple) -> object:
             for k in ("order_label", "order_name"):
@@ -2251,8 +2618,10 @@ def _fetch_shopify_orders_browse(
                         return v
             return r[col_idx["shopify_order_id"]]
 
-        out: list[tuple[object, object, object, tuple]] = []
-        for r in raw_rows:
+        out: list[
+            tuple[object, object, object, object, bool, dict[str, object], bool, tuple]
+        ] = []
+        for r, order_row in zip(raw_rows, order_rows_for_incasso):
             oid = r[col_idx["shopify_order_id"]]
             label = label_for(r)
             d_disp = ""
@@ -2262,6 +2631,10 @@ def _fetch_shopify_orders_browse(
             if not d_disp and "order_created_at" in col_idx and r[col_idx["order_created_at"]]:
                 raw_d = _browse_datetime_cell_to_it(r[col_idx["order_created_at"]])
                 d_disp = str(raw_d) if raw_d is not None else ""
+            reg_pn = reg_pn_by_oid.get(int(oid), "")
+            associato = bool(reg_pn)
+            incasso_view = incasso_index.resolve(order_row)
+            senza_incasso = incasso_index.senza_incasso(order_row)
             rest_vals_list: list[object] = []
             for c in rest:
                 val = r[col_idx[c]]
@@ -2274,10 +2647,21 @@ def _fetch_shopify_orders_browse(
                         pass
                 rest_vals_list.append(val)
             rest_vals = tuple(rest_vals_list)
-            out.append((oid, label, d_disp if d_disp else "—", rest_vals))
+            out.append(
+                (
+                    oid,
+                    label,
+                    d_disp if d_disp else "—",
+                    reg_pn,
+                    associato,
+                    incasso_view.to_template_dict(),
+                    senza_incasso,
+                    rest_vals,
+                )
+            )
         header_rest = [shopify_browse_col_label(c) for c in rest]
-        header = ["Ordine", "Data"] + header_rest
-        return header, out, has_next
+        header = ["Ordine", "Data", "Reg PN", "Associato", "Incasso"] + header_rest
+        return header, out, has_next, senza_incasso_count
     finally:
         conn.close()
 
@@ -2618,23 +3002,12 @@ def _fetch_bank_transactions_print(
             clauses.append("substr(booking_date, 1, 10) <= ?")
             params.append(to_date.strip()[:10])
         if query:
-            q = f"%{query}%"
-            clauses.append("""
-            (
-              booking_date LIKE ? OR
-              value_date LIKE ? OR
-              COALESCE(statement_period, '') LIKE ? OR
-              COALESCE(description, '') LIKE ? OR
-              COALESCE(reconcile_ref, '') LIKE ? OR
-              COALESCE(reg_iva, '') LIKE ? OR
-              COALESCE(shopify_order_labels, '') LIKE ? OR
-              COALESCE(tiktok_payment_ids, '') LIKE ? OR
-              CAST(COALESCE(tiktok_fee_amount, '') AS TEXT) LIKE ? OR
-              CAST(COALESCE(debit, '') AS TEXT) LIKE ? OR
-              CAST(COALESCE(credit, '') AS TEXT) LIKE ?
+            clause, q_params = _browse_text_query_clause(
+                query,
+                bank_statement_search_exprs(),
             )
-            """)
-            params.extend([q] * 10)
+            clauses.append(clause)
+            params.extend(q_params)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         cur = conn.execute(
             f"""
@@ -2655,10 +3028,130 @@ def _fetch_bank_transactions_print(
               tiktok_fee_amount,
               COALESCE(reconcile_ref, '') AS reconcile_ref,
               COALESCE(reg_iva, '') AS reg_iva,
-              COALESCE(order_label, '') AS order_label
+              COALESCE(order_label, '') AS order_label,
+              COALESCE(report_note, '') AS report_note
             FROM bank_transactions
             {where}
             ORDER BY substr(booking_date, 1, 10) ASC, id ASC
+            """,
+            params,
+        )
+        return cur.fetchall()
+    finally:
+        conn.close()
+
+
+def _fetch_paypal_transactions_report(
+    db_path: Path,
+    *,
+    query: str = "",
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> list[sqlite3.Row]:
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        ensure_extended_schema(conn)
+        clauses: list[str] = []
+        params: list[object] = []
+        if from_date and from_date.strip():
+            clauses.append("substr(booking_date, 1, 10) >= ?")
+            params.append(from_date.strip()[:10])
+        if to_date and to_date.strip():
+            clauses.append("substr(booking_date, 1, 10) <= ?")
+            params.append(to_date.strip()[:10])
+        if query:
+            clause, q_params = _browse_text_query_clause(
+                query,
+                paypal_statement_search_exprs(),
+            )
+            clauses.append(clause)
+            params.extend(q_params)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        cur = conn.execute(
+            f"""
+            SELECT
+              ROW_NUMBER() OVER (
+                ORDER BY booking_date ASC, id ASC
+              ) AS progressivo,
+              id,
+              booking_date,
+              value_date,
+              description,
+              debit,
+              credit,
+              fee_amount,
+              transaction_event_code,
+              invoice_id,
+              paypal_transaction_id,
+              is_payout_transfer,
+              shopify_order_labels,
+              COALESCE(reconcile_ref, '') AS reconcile_ref,
+              COALESCE(reg_iva, '') AS reg_iva,
+              COALESCE(report_note, '') AS report_note
+            FROM paypal_transactions
+            {where}
+            ORDER BY booking_date ASC, id ASC
+            """,
+            params,
+        )
+        return cur.fetchall()
+    finally:
+        conn.close()
+
+
+def _fetch_credit_card_transactions_report(
+    db_path: Path,
+    *,
+    query: str = "",
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> list[sqlite3.Row]:
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        ensure_extended_schema(conn)
+        clauses: list[str] = []
+        params: list[object] = []
+        fd = normalize_browse_date(from_date)
+        td = normalize_browse_date(to_date)
+        if fd:
+            clauses.append("substr(operation_date, 1, 10) >= ?")
+            params.append(fd)
+        if td:
+            clauses.append("substr(operation_date, 1, 10) <= ?")
+            params.append(td)
+        if query:
+            clause, q_params = _browse_text_query_clause(
+                query,
+                credit_card_statement_search_exprs(),
+            )
+            clauses.append(clause)
+            params.extend(q_params)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        cur = conn.execute(
+            f"""
+            SELECT
+              ROW_NUMBER() OVER (
+                ORDER BY COALESCE(booking_date, operation_date) ASC, id ASC
+              ) AS progressivo,
+              id,
+              operation_date,
+              booking_date,
+              card_reference,
+              description,
+              amount_eur,
+              debit,
+              credit,
+              currency_original,
+              amount_original,
+              commission,
+              COALESCE(reg_iva, '') AS reg_iva,
+              COALESCE(reconcile_ref, '') AS reconcile_ref,
+              COALESCE(report_note, '') AS report_note
+            FROM credit_card_transactions
+            {where}
+            ORDER BY COALESCE(booking_date, operation_date) ASC, id ASC
             """,
             params,
         )
@@ -2773,22 +3266,28 @@ def home(request: Request):
             "flash_km": unquote(request.query_params.get("km") or ""),
             "flash_kme": unquote(request.query_params.get("kme") or ""),
             "flash_ccm": unquote(request.query_params.get("ccm") or ""),
+            "flash_bkm": unquote(request.query_params.get("bkm") or ""),
+            "flash_bkerr": unquote(request.query_params.get("bkerr") or ""),
             "work_year": work_year,
             "work_year_str": str(work_year) if work_year is not None else "",
             "bookmark_ok": unquote(request.query_params.get("bookmark_ok") or ""),
-            "receipt_archive_dir": _default_receipt_archive_dir(),
+            "receipt_archive_dir": _default_receipt_archive_dir(work_year),
             "flash_rarch": unquote(request.query_params.get("rarch") or ""),
             "flash_rarch_err": unquote(request.query_params.get("rarch_err") or ""),
             "flash_gb": unquote(request.query_params.get("gbok") or ""),
             "flash_gb_err": unquote(request.query_params.get("gberr") or ""),
+            "flash_shpay": unquote(request.query_params.get("shpayok") or ""),
+            "flash_shpay_err": unquote(request.query_params.get("shpayerr") or ""),
         },
     )
 
 
-def _default_receipt_archive_dir() -> str:
-    return (
-        os.environ.get("RECEIPT_ARCHIVE_DIR") or r"C:\Users\User\Documents\2025\FAT 2025"
-    ).strip()
+def _default_receipt_archive_dir(work_year: int | None = None) -> str:
+    env = (os.environ.get("RECEIPT_ARCHIVE_DIR") or "").strip()
+    if env:
+        return env
+    year = work_year if work_year is not None else date.today().year
+    return str((_data_dir() / "ricevute" / str(year)).resolve())
 
 
 @app.post("/reconciliation-bookmark/update")
@@ -2840,6 +3339,7 @@ async def set_work_year(
         work_year=new_year,
     )
     resp = RedirectResponse(url=target, status_code=303)
+    resp.headers["Cache-Control"] = "no-store"
     resp.delete_cookie(WORK_YEAR_COOKIE_LEGACY, path="/")
     clear_all_browse_filter_cookies(resp)
     if new_year is None:
@@ -2866,7 +3366,8 @@ async def bank_run_match(next_url: str = Form("/")):
         s = run_bank_payment_match(db)
         msg = (
             f"Riconciliazione banca completata: {s.matched} incassi aggiornati "
-            f"(TikTok: {s.matched_tt_payment_only}, Shopify payout: {s.matched_shopify_payout}), "
+            f"(TikTok: {s.matched_tt_payment_only}, Shopify payout: {s.matched_shopify_payout}, "
+            f"PayPal→banca: {s.matched_paypal_payout}, YouTube/Google: {s.matched_google_yt_pn}), "
             f"{s.ambiguous} ambigui, {s.skipped_no_tiktok_payment} senza match."
         )
         qs = urlencode({"bm": msg})
@@ -2888,6 +3389,7 @@ async def bank_apply_regiva(next_url: str = Form("/browse/bank_transactions")):
         conn = sqlite3.connect(db)
         try:
             ensure_extended_schema(conn)
+            backfill_regiva_index_from_receipts(conn)
             n = backfill_bank_regiva_from_index(conn)
             conn.commit()
         finally:
@@ -3020,10 +3522,15 @@ async def paypal_run_match(next_url: str = Form("/")):
         if not db.exists():
             raise ValueError("Database non trovato.")
         s = run_paypal_order_match(db)
+        from tiktok_shopify_reconcile.paypal_bank_match import run_paypal_bank_match
+
+        pb = run_paypal_bank_match(db)
         msg = (
             f"Riconciliazione PayPal: {s.matched} righe abbinate, "
             f"{s.ambiguous} ambigue, {s.skipped_no_order_same_day_amount} senza ordine; "
-            f"ordini pool {s.paypal_orders_pool}, credit {s.paypal_credits_total}."
+            f"ordini pool {s.paypal_orders_pool}, credit {s.paypal_credits_total}; "
+            f"PayPal→banca: {pb.matched} (note PN {pb.pn_notes_created}, "
+            f"ambigui {pb.ambiguous}, senza match {pb.unmatched_paypal})."
         )
         qs = urlencode({"pm": msg})
     except Exception as e:
@@ -3130,15 +3637,34 @@ def receipts_page(
     page = max(1, page)
     page_size = min(200, max(10, page_size))
     offset = (page - 1) * page_size
-    from_date = (request.query_params.get("from_date") or "").strip() or None
-    to_date = (request.query_params.get("to_date") or "").strip() or None
+    raw_from = (request.query_params.get("from_date") or "").strip() or None
+    raw_to = (request.query_params.get("to_date") or "").strip() or None
     order_q = (request.query_params.get("order_q") or "").strip() or None
     only_missing = (request.query_params.get("only_missing") or "").strip() in (
         "1",
         "true",
         "yes",
     )
-    from_date, to_date = effective_browse_dates(request, from_date, to_date)
+    from_date, to_date = effective_browse_dates(request, raw_from, raw_to)
+    if (
+        page == 1
+        and not order_q
+        and not only_missing
+        and not browse_skip_work_year_cookie(request)
+        and get_work_year_from_request(request) is not None
+        and not raw_from
+        and not raw_to
+        and from_date
+        and to_date
+    ):
+        return RedirectResponse(
+            url=work_year_nav_url(
+                "/receipts",
+                request,
+                query={"page_size": str(page_size)},
+            ),
+            status_code=302,
+        )
     wy = get_work_year_from_request(request)
     rows, has_next, stats = fetch_receipt_order_rows(
         db,
@@ -3306,10 +3832,12 @@ async def receipts_import_archive(request: Request):
     """Importa PDF ricevute da cartella archivio (REGIVA ↔ ordine Shopify)."""
     form = await request.form()
     target = _safe_internal_next_url(str(form.get("next_url") or "/"), default="/")
-    archive_dir = str(form.get("archive_dir") or _default_receipt_archive_dir()).strip()
-    year_raw = str(form.get("regiva_year") or "").strip()
     work_year = get_work_year_from_request(request)
-    regiva_year = work_year if work_year is not None else 2025
+    archive_dir = str(
+        form.get("archive_dir") or _default_receipt_archive_dir(work_year)
+    ).strip()
+    year_raw = str(form.get("regiva_year") or "").strip()
+    regiva_year = work_year if work_year is not None else date.today().year
     if year_raw:
         try:
             regiva_year = int(year_raw)
@@ -3512,6 +4040,167 @@ async def goodbarber_rematch_post(request: Request):
     return RedirectResponse(next_url + sep + urlencode({"gbok": msg}), status_code=303)
 
 
+def _accounting_conti_dir() -> Path | None:
+    raw = (os.environ.get("ACCOUNTING_CONTI_DIR") or r"C:\Users\User\Documents\2025\conti").strip()
+    if not raw:
+        return None
+    p = Path(raw)
+    return p if p.is_dir() else None
+
+
+def _contabilita_diff_rows(
+    conn: sqlite3.Connection,
+    *,
+    status_filter: str,
+) -> tuple[dict, object, list[dict[str, object]]]:
+    diff_summary, diffs = compute_reg_pn_diff(conn)
+    issue_statuses = {
+        "db_pn_on_paypal",
+        "db_rf_should_be_pn",
+        "db_rf_on_bank",
+        "db_wrong_row",
+        "duplicate_db",
+        "only_db",
+        "pn_not_in_db",
+    }
+    rows: list[dict[str, object]] = []
+    for d in diffs:
+        if status_filter == "issues" and d.status in ("ok_pn", "ok_rf", "ok_paired"):
+            continue
+        if status_filter and status_filter not in ("", "issues") and d.status != status_filter:
+            continue
+        rows.append(
+            {
+                "status": d.status,
+                "message": d.message,
+                "db_channel": d.db_channel,
+                "db_tx_id": d.db_tx_id,
+                "db_reg": d.db_reg,
+                "db_date": d.db_date,
+                "db_amount": d.db_amount,
+                "db_description": d.db_description,
+                "accounting_account": d.accounting_account,
+                "accounting_reg": d.accounting_reg,
+                "accounting_rf": d.accounting_rf,
+                "suggested_reg": d.suggested_reg,
+            }
+        )
+    if status_filter == "issues":
+        rows = [r for r in rows if r["status"] in issue_statuses]
+    return accounting_stats(conn), diff_summary, rows
+
+
+@app.get("/contabilita", response_class=HTMLResponse)
+def contabilita_page(request: Request):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    status_filter = (request.query_params.get("status") or "issues").strip()
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        stats, diff_summary, diff_rows = _contabilita_diff_rows(
+            conn, status_filter=status_filter
+        )
+    finally:
+        conn.close()
+    conti_dir = _accounting_conti_dir()
+    return templates.TemplateResponse(
+        request,
+        "contabilita.html",
+        {
+            "stats": stats,
+            "diff_summary": diff_summary if stats.get("total") else None,
+            "diff_rows": diff_rows,
+            "status_filter": status_filter,
+            "conti_dir": str(conti_dir) if conti_dir else "",
+            "flash_ok": unquote(request.query_params.get("acok") or ""),
+            "flash_err": unquote(request.query_params.get("acerr") or ""),
+        },
+    )
+
+
+@app.post("/contabilita/import")
+async def contabilita_import_post(request: Request):
+    form = await request.form()
+    uploads = form.getlist("accounting_files")
+    try:
+        fiscal_year = int(str(form.get("fiscal_year") or "").strip() or get_work_year_from_request(request))
+    except ValueError:
+        fiscal_year = get_work_year_from_request(request)
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/?acerr=" + quote("Database non trovato", safe=""), status_code=303)
+    if not uploads:
+        return RedirectResponse("/contabilita?acerr=" + quote("Nessun file", safe=""), status_code=303)
+    conn = sqlite3.connect(db)
+    inserted = updated = 0
+    errors: list[str] = []
+    try:
+        ensure_extended_schema(conn)
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            for upload in uploads:
+                if not hasattr(upload, "filename"):
+                    continue
+                fname = (upload.filename or "").strip()
+                if not fname:
+                    continue
+                data = await upload.read()
+                if not data:
+                    continue
+                path = tdir / Path(fname).name
+                path.write_bytes(data)
+                summary = import_accounting_xlsx(conn, path, fiscal_year=fiscal_year)
+                inserted += summary.inserted
+                updated += summary.updated
+                errors.extend(summary.errors)
+        conn.commit()
+    finally:
+        conn.close()
+    if errors:
+        msg = "; ".join(errors[:3])
+        return RedirectResponse("/contabilita?acerr=" + quote(msg, safe=""), status_code=303)
+    msg = f"Import contabilità: {inserted} nuove, {updated} aggiornate."
+    return RedirectResponse("/contabilita?acok=" + quote(msg, safe=""), status_code=303)
+
+
+@app.post("/contabilita/import-dir")
+async def contabilita_import_dir_post(request: Request):
+    form = await request.form()
+    try:
+        fiscal_year = int(str(form.get("fiscal_year") or "").strip() or get_work_year_from_request(request))
+    except ValueError:
+        fiscal_year = get_work_year_from_request(request)
+    db = _db_path()
+    conti_dir = _accounting_conti_dir()
+    if not db.exists():
+        return RedirectResponse("/?acerr=" + quote("Database non trovato", safe=""), status_code=303)
+    if conti_dir is None:
+        return RedirectResponse(
+            "/contabilita?acerr=" + quote("Cartella conti non trovata", safe=""),
+            status_code=303,
+        )
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        summary = import_accounting_directory(conn, conti_dir, fiscal_year=fiscal_year)
+        conn.commit()
+    finally:
+        conn.close()
+    if summary.errors:
+        return RedirectResponse(
+            "/contabilita?acerr=" + quote("; ".join(summary.errors[:2]), safe=""),
+            status_code=303,
+        )
+    msg = (
+        f"Import {summary.files_scanned} file: "
+        f"{summary.inserted} nuove, {summary.updated} aggiornate "
+        f"({summary.rows_parsed} righe)."
+    )
+    return RedirectResponse("/contabilita?acok=" + quote(msg, safe=""), status_code=303)
+
+
 def _stripe_payout_stats(db: Path) -> dict[str, int]:
     conn = sqlite3.connect(db)
     try:
@@ -3672,6 +4361,11 @@ async def upload_post(
     credit_card: UploadFile | None = File(None),
     goodbarber: UploadFile | None = File(None),
     stripe_payouts: UploadFile | None = File(None),
+    shopify_payouts_csv: UploadFile | None = File(None),
+    shopify_payment_transactions_csv: UploadFile | None = File(None),
+    shopify_payments_store: str | None = Form("VS"),
+    bank_pdf: UploadFile | None = File(None),
+    bank_period: str | None = Form(None),
     order_sheet: str | None = Form(None),
     payments_sheet: str | None = Form(None),
     payments_date_column: str | None = Form(None),
@@ -3722,12 +4416,33 @@ async def upload_post(
                 gb_path = tdir / f"goodbarber{Path(gb_name).suffix or '.csv'}"
                 gb_path.write_bytes(gb_bytes)
         stripe_path: Path | None = None
+        shopify_pay_payouts_path: Path | None = None
+        shopify_pay_tx_path: Path | None = None
         if stripe_payouts is not None:
             sp_name = (stripe_payouts.filename or "").strip()
             sp_bytes = await stripe_payouts.read()
             if sp_name and sp_bytes:
                 stripe_path = tdir / f"stripe_payouts{Path(sp_name).suffix or '.csv'}"
                 stripe_path.write_bytes(sp_bytes)
+        if shopify_payouts_csv is not None:
+            sp_name = (shopify_payouts_csv.filename or "").strip()
+            sp_bytes = await shopify_payouts_csv.read()
+            if sp_name and sp_bytes:
+                shopify_pay_payouts_path = tdir / f"shopify_payouts{Path(sp_name).suffix or '.csv'}"
+                shopify_pay_payouts_path.write_bytes(sp_bytes)
+        if shopify_payment_transactions_csv is not None:
+            st_name = (shopify_payment_transactions_csv.filename or "").strip()
+            st_bytes = await shopify_payment_transactions_csv.read()
+            if st_name and st_bytes:
+                shopify_pay_tx_path = tdir / f"shopify_pay_tx{Path(st_name).suffix or '.csv'}"
+                shopify_pay_tx_path.write_bytes(st_bytes)
+        bank_path: Path | None = None
+        if bank_pdf is not None:
+            bk_name = (bank_pdf.filename or "").strip()
+            bk_bytes = await bank_pdf.read()
+            if bk_name and bk_bytes:
+                bank_path = tdir / f"bank{Path(bk_name).suffix or '.pdf'}"
+                bank_path.write_bytes(bk_bytes)
         if (
             shop_path is None
             and ttk_path is None
@@ -3735,11 +4450,24 @@ async def upload_post(
             and cc_path is None
             and gb_path is None
             and stripe_path is None
+            and shopify_pay_tx_path is None
+            and bank_path is None
         ):
             return RedirectResponse(
                 url="/?err="
                 + quote(
-                    "Carica almeno un file: Shopify, TikTok, Klarna, carta, GoodBarber o Stripe payouts CSV.",
+                    "Carica almeno un file: Shopify, TikTok, Klarna, carta, banca PDF, "
+                    "GoodBarber, Stripe payouts CSV o Shopify Payments (transazioni CSV).",
+                    safe="",
+                ),
+                status_code=303,
+            )
+        if shopify_pay_payouts_path is not None and shopify_pay_tx_path is None:
+            return RedirectResponse(
+                url="/?err="
+                + quote(
+                    "Shopify Payments: serve anche il CSV transazioni "
+                    "(payment transactions export).",
                     safe="",
                 ),
                 status_code=303,
@@ -3755,7 +4483,25 @@ async def upload_post(
         cc_msg = ""
         gb_msg = ""
         stripe_msg = ""
+        shopify_pay_msg = ""
+        bank_msg = ""
         res = None
+        if bank_path is not None:
+            try:
+                period = (bank_period or "").strip() or None
+                bk = import_bank_pdf(
+                    pdf_path=bank_path,
+                    db_path=db,
+                    statement_period=period,
+                )
+                bank_msg = (
+                    f"Banca Sella: {bk.movements_seen} movimenti nel PDF, "
+                    f"{bk.inserted} nuovi, {bk.skipped} già presenti; "
+                    f"ricalssificati {bk.reclassified}, dedup {bk.deduped}."
+                )
+            except Exception as e:
+                msg = quote(str(e), safe="")
+                return RedirectResponse(url=f"/?bkerr={msg}", status_code=303)
         if klarna_path is not None:
             try:
                 ks = import_klarna_settlements_csv(db, klarna_path)
@@ -3801,6 +4547,26 @@ async def upload_post(
             except Exception as e:
                 msg = quote(str(e), safe="")
                 return RedirectResponse(url=f"/?sperr={msg}", status_code=303)
+        if shopify_pay_tx_path is not None:
+            try:
+                store = (shopify_payments_store or "VS").strip() or "VS"
+                shp = import_shopify_payments_csv_exports(
+                    db,
+                    transactions_csv=shopify_pay_tx_path,
+                    payouts_csv=shopify_pay_payouts_path,
+                    export_source=store,
+                )
+                if shp.errors:
+                    raise ValueError(shp.errors[0])
+                shopify_pay_msg = (
+                    f"Shopify Payments ({store}): {shp.payouts_inserted} payout nuovi, "
+                    f"{shp.payouts_updated} aggiornati; "
+                    f"{shp.lines_inserted} transazioni nuove, {shp.lines_updated} aggiornate "
+                    f"(da {shp.lines_seen} righe CSV)."
+                )
+            except Exception as e:
+                msg = quote(str(e), safe="")
+                return RedirectResponse(url=f"/?shpayerr={msg}", status_code=303)
         if shop_path is not None or ttk_path is not None:
             try:
                 res = run_import(
@@ -3834,6 +4600,10 @@ async def upload_post(
             q += "&gbok=" + quote(gb_msg, safe="")
         if stripe_msg:
             q += "&spok=" + quote(stripe_msg, safe="")
+        if shopify_pay_msg:
+            q += "&shpayok=" + quote(shopify_pay_msg, safe="")
+        if bank_msg:
+            q += "&bkm=" + quote(bank_msg, safe="")
         if (
             res is not None
             and ttk_path is not None
@@ -4003,33 +4773,54 @@ def tiktok_order_detail(request: Request, tiktok_order_id: str):
         )
         if cur.fetchone() is not None:
             pay_cols = [r[1] for r in conn.execute("PRAGMA table_info(tiktok_payments)").fetchall()]
-            if "tiktok_order_id" in pay_cols:
-                pay_pick = [
-                    c
-                    for c in (
-                        "tiktok_payment_id",
-                        "payment_id",
-                        "recon_payment_date",
-                        "recon_payment_amount",
-                        "recon_payment_initiation_date",
-                        "payment_completion_date",
-                        "payment_status",
+            payment_ids: set[str] = set()
+            if "payment_id" in col_idx:
+                for r in raw_rows:
+                    raw_pid = r[col_idx["payment_id"]]
+                    if raw_pid is not None and str(raw_pid).strip():
+                        payment_ids.add(str(raw_pid).strip())
+            pay_pick = [
+                c
+                for c in (
+                    "tiktok_payment_id",
+                    "recon_payment_initiation_date",
+                    "recon_payment_date",
+                    "recon_payment_amount",
+                    "payment_status",
+                )
+                if c in pay_cols
+            ]
+            if pay_pick:
+                sel = ", ".join(quote_ident(c) for c in pay_pick)
+                order_col = (
+                    quote_ident("recon_payment_date")
+                    if "recon_payment_date" in pay_cols
+                    else quote_ident(pay_pick[0])
+                )
+                pay_rows_raw: list[tuple] = []
+                if payment_ids:
+                    pid_cmp = _tiktok_payment_id_cmp_sql("tiktok_payment_id")
+                    placeholders = ",".join("?" * len(payment_ids))
+                    cur = conn.execute(
+                        f"SELECT {sel} FROM {quote_ident('tiktok_payments')} "
+                        f"WHERE {pid_cmp} IN ({placeholders}) "
+                        f"ORDER BY ({order_col} IS NULL), {order_col} DESC",
+                        sorted(payment_ids),
                     )
-                    if c in pay_cols
-                ]
-                if pay_pick:
-                    sel = ", ".join(quote_ident(c) for c in pay_pick)
+                    pay_rows_raw = cur.fetchall()
+                if not pay_rows_raw and "tiktok_order_id" in pay_cols:
                     cur = conn.execute(
                         f"SELECT {sel} FROM {quote_ident('tiktok_payments')} "
                         f"WHERE {tid_cmp} = ? "
-                        f"ORDER BY {quote_ident('recon_payment_date') if 'recon_payment_date' in pay_cols else pay_pick[0]} DESC",
+                        f"ORDER BY ({order_col} IS NULL), {order_col} DESC",
                         (tid,),
                     )
-                    payment_columns = [tiktok_browse_col_label(c) for c in pay_pick]
-                    payment_rows = [
-                        tuple(_tiktok_detail_format_cell(c, row[i]) for i, c in enumerate(pay_pick))
-                        for row in cur.fetchall()
-                    ]
+                    pay_rows_raw = cur.fetchall()
+                payment_columns = [tiktok_browse_col_label(c) for c in pay_pick]
+                payment_rows = [
+                    tuple(_tiktok_detail_format_cell(c, row[i]) for i, c in enumerate(pay_pick))
+                    for row in pay_rows_raw
+                ]
     finally:
         conn.close()
 
@@ -4475,6 +5266,185 @@ def shipping_label_pdf(shipping_id: int):
     return FileResponse(path, media_type="application/pdf", filename=path.name)
 
 
+_TRACK_STATUS_LABELS = {
+    "preparation": "In preparazione",
+    "in_transit": "Spedito / in viaggio",
+    "delivered": "Consegnato",
+    "giacenza": "In giacenza",
+    "unknown": "Sconosciuto",
+}
+
+_ALERT_LABELS = {
+    "ritardo": "In ritardo",
+    "giacenza": "Giacenza",
+    "costo_sped_anomalo": "Sped. > €6,90 (non disag.)",
+    "costo_sped_basso_disagiata": "Sped. €6,90 su disag.",
+    "da_chiudere_gls": "Da chiudere GLS",
+}
+
+
+def _enrich_monitor_row(row: dict[str, object]) -> dict[str, object]:
+    out = dict(row)
+    st = str(row.get("track_status") or "unknown")
+    out["track_status_label"] = _TRACK_STATUS_LABELS.get(st, st)
+    alerts = row.get("alerts") or []
+    out["alerts_label"] = ", ".join(_ALERT_LABELS.get(a, a) for a in alerts if a)
+    sd = row.get("ship_date")
+    out["ship_date_it"] = _format_iso_date_to_it(str(sd)[:10] if sd else "") if sd else ""
+    amt = row.get("shipping_amount_eur")
+    is_dis = bool(row.get("is_disagiata"))
+    out["shipping_cost_flag"] = ""
+    out["shipping_cost_flag_class"] = ""
+    if amt is not None:
+        try:
+            a = float(amt)
+            if a > 6.95 and not is_dis:
+                out["shipping_cost_flag"] = "!"
+                out["shipping_cost_flag_class"] = "err"
+            elif is_dis and a <= 6.95:
+                out["shipping_cost_flag"] = "?"
+                out["shipping_cost_flag_class"] = "muted"
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+@app.get("/shipping/monitor", response_class=HTMLResponse)
+def shipping_monitor_page(request: Request):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    filt = (request.query_params.get("filter") or "active").strip().lower()
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        rows, total = fetch_monitor_page(conn, filter_kind=filt, limit=200, offset=0)
+        stats = monitor_stats(conn)
+        dis_count = count_disagiati(conn)
+    finally:
+        conn.close()
+    display = [_enrich_monitor_row(r) for r in rows]
+    filters = [
+        ("active", "Attive"),
+        ("shipped", "Spediti"),
+        ("preparation", "In preparazione"),
+        ("late", "Ritardo / giacenza"),
+        ("problem", "Tutti gli alert"),
+        ("delivered", "Consegnati"),
+        ("all", "Tutte"),
+        ("hidden", "Nascoste (accorpati)"),
+    ]
+    return templates.TemplateResponse(
+        request,
+        "shipping_monitor.html",
+        {
+            "rows": display,
+            "total": total,
+            "filter": filt,
+            "filters": filters,
+            "stats": stats,
+            "disagiati_count": dis_count,
+            "gls_ready": gls_labelservice_config_from_env().is_ready,
+            "flash_ok": unquote(request.query_params.get("ok") or ""),
+            "flash_err": unquote(request.query_params.get("err") or ""),
+        },
+    )
+
+
+@app.post("/shipping/monitor/sync")
+async def shipping_monitor_sync_post():
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/shipping/monitor?err=Database+non+trovato", status_code=303)
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        summary = sync_gls_shipment_monitor(conn, fetch_tracking=True)
+        conn.commit()
+    finally:
+        conn.close()
+    if summary.errors:
+        return RedirectResponse(
+            url=f"/shipping/monitor?{urlencode({'err': summary.errors[0]})}",
+            status_code=303,
+        )
+    msg = (
+        f"Sync: {summary.upserted} spedizioni, {summary.tracked} track aggiornati, "
+        f"{summary.alerts} con alert, {summary.removed} rimosse (GLS {summary.gls_rows_seen} righe)."
+    )
+    return RedirectResponse(url=f"/shipping/monitor?{urlencode({'ok': msg})}", status_code=303)
+
+
+@app.post("/shipping/monitor/import-disagiati")
+async def shipping_monitor_import_disagiati(disagiati_pdf: UploadFile = File(...)):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/shipping/monitor?err=Database+non+trovato", status_code=303)
+    data = await disagiati_pdf.read()
+    if not data:
+        return RedirectResponse("/shipping/monitor?err=PDF+vuoto", status_code=303)
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / (disagiati_pdf.filename or "disagiati.pdf")
+        path.write_bytes(data)
+        summary = import_gls_disagiati_pdf(db, path, replace=True)
+    if summary.errors:
+        return RedirectResponse(
+            url=f"/shipping/monitor?{urlencode({'err': summary.errors[0]})}",
+            status_code=303,
+        )
+    msg = f"Località disagiate: {summary.inserted} inserite, {summary.updated} aggiornate ({summary.rows_seen} righe)."
+    return RedirectResponse(url=f"/shipping/monitor?{urlencode({'ok': msg})}", status_code=303)
+
+
+@app.post("/shipping/monitor/hide")
+async def shipping_monitor_hide_post(request: Request):
+    form = await request.form()
+    monitor_id = form.get("monitor_id")
+    filt = (form.get("filter") or "active").strip()
+    if not monitor_id:
+        return RedirectResponse("/shipping/monitor?err=ID+non+valido", status_code=303)
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/shipping/monitor?err=Database+non+trovato", status_code=303)
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        ok = set_monitor_hidden(conn, int(monitor_id), hidden=True)
+        conn.commit()
+    finally:
+        conn.close()
+    if not ok:
+        return RedirectResponse("/shipping/monitor?err=Spedizione+non+trovata", status_code=303)
+    return RedirectResponse(
+        url=f"/shipping/monitor?{urlencode({'filter': filt, 'ok': 'Spedizione+nascosta+dalla+lista'})}",
+        status_code=303,
+    )
+
+
+@app.post("/shipping/monitor/unhide")
+async def shipping_monitor_unhide_post(request: Request):
+    form = await request.form()
+    monitor_id = form.get("monitor_id")
+    if not monitor_id:
+        return RedirectResponse("/shipping/monitor?filter=hidden&err=ID+non+valido", status_code=303)
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/shipping/monitor?err=Database+non+trovato", status_code=303)
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        ok = set_monitor_hidden(conn, int(monitor_id), hidden=False)
+        conn.commit()
+    finally:
+        conn.close()
+    if not ok:
+        return RedirectResponse("/shipping/monitor?filter=hidden&err=Spedizione+non+trovata", status_code=303)
+    return RedirectResponse(
+        url=f"/shipping/monitor?{urlencode({'filter': 'hidden', 'ok': 'Spedizione+ripristinata'})}",
+        status_code=303,
+    )
+
+
 @app.get("/browse/{table}", response_class=HTMLResponse)
 def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
     allowed = {
@@ -4529,6 +5499,7 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
             request, section=BROWSE_FILTER_TABLE_SECTION[table], query=query
         )
     shopify_has_next: bool | None = None
+    senza_incasso_count = 0
     line_items_has_next: bool | None = None
     tiktok_has_next: bool | None = None
     tt_pay_has_next: bool | None = None
@@ -4544,10 +5515,19 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
         )
         if table == "bank_transactions":
             bank_from, bank_to, bank_custom = bank_browse_dates(request, section="bank")
+            only_bonifico_unmatched = (
+                request.query_params.get("only_bonifico_unmatched") or ""
+            ).strip() in ("1", "true", "yes", "on")
+            fetch_limit = page_size
+            fetch_offset = offset
+            if only_bonifico_unmatched:
+                # Carica il range date intero, filtra i bonifici unmatched, poi pagina.
+                fetch_limit = 10000
+                fetch_offset = 0
             cols, rows = _fetch_bank_transactions_page(
                 db,
-                limit=page_size,
-                offset=offset,
+                limit=fetch_limit,
+                offset=fetch_offset,
                 query=query,
                 bank_id=bank_id,
                 from_date=bank_from or None,
@@ -4610,7 +5590,12 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
             t_max = _parse_optional_float(total_max_raw)
             if t_min is not None and t_max is not None and t_min > t_max:
                 t_min, t_max = t_max, t_min
-            cols, rows, shopify_has_next = _fetch_shopify_orders_browse(
+            senza_incasso = (request.query_params.get("senza_incasso") or "").strip() == "1"
+            include_zero_total = (
+                (request.query_params.get("vedi_tutti") or "").strip() == "1"
+                or (request.query_params.get("include_zero") or "").strip() == "1"
+            )
+            cols, rows, shopify_has_next, senza_incasso_count = _fetch_shopify_orders_browse(
                 db,
                 limit=page_size,
                 offset=offset,
@@ -4620,6 +5605,8 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
                 total_min=t_min,
                 total_max=t_max,
                 omit_columns=BROWSE_OMIT_COLUMNS,
+                filter_senza_incasso=senza_incasso,
+                include_zero_total=include_zero_total,
             )
         elif table == "shopify_order_line_items":
             order_q_li = (request.query_params.get("order_q") or "").strip()
@@ -4789,6 +5776,7 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
                 reconcile_ref=ref,
                 shopify_payout_ids=rec.get("shopify_payout_ids"),
                 shopify_order_labels=rec.get("shopify_order_labels"),
+                tiktok_payment_ids=rec.get("tiktok_payment_ids"),
             )
             bank_rows.append(
                 {
@@ -4810,23 +5798,54 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
                     ),
                     "reconcile_ref": ref,
                     "reg_iva": str(rec.get("reg_iva") or ""),
+                    "order_label": rec.get("order_label"),
+                    "booking_date": rec.get("booking_date"),
                     "reg_iva_suggested": "",
                     "bonifico_order_suggested": "",
                     "bonifico_order_suggested_detail": "",
                     "goodbarber_order_suggested": "",
                     "goodbarber_order_suggested_detail": "",
+                    "match_warning": "",
+                    "amount_delta": "",
                     "shopify_order_links": order_links,
+                    "payment_gross": None,
+                    "payment_commission": None,
                 }
             )
         conn_pn = sqlite3.connect(db)
         try:
             ensure_extended_schema(conn_pn)
-            _enrich_bank_rows_regiva_suggest(conn_pn, bank_rows)
+            _enrich_bank_rows_payment_totals(conn_pn, bank_rows)
             _enrich_bank_rows_bonifico_suggest(conn_pn, bank_rows)
             enrich_payment_rows_goodbarber_suggest(conn_pn, bank_rows, channel="bank")
+            _enrich_bank_rows_match_validation(
+                conn_pn,
+                bank_rows,
+                archive_dir=Path(
+                    _default_receipt_archive_dir(get_work_year_from_request(request))
+                ),
+            )
             _enrich_pn_note_links(conn_pn, bank_rows)
         finally:
             conn_pn.close()
+        only_bonifico_unmatched = (
+            request.query_params.get("only_bonifico_unmatched") or ""
+        ).strip() in ("1", "true", "yes", "on")
+        if only_bonifico_unmatched:
+            bank_rows = [
+                r
+                for r in bank_rows
+                if r.get("bonifico_unmatched") or r.get("bonifico_no_candidate")
+            ]
+            bank_has_next = offset + page_size < len(bank_rows)
+            bank_rows = bank_rows[offset : offset + page_size]
+        else:
+            bank_has_next = len(rows) >= page_size
+        if only_bonifico_unmatched:
+            bank_qs["only_bonifico_unmatched"] = "1"
+            bank_return_url = "/browse/bank_transactions?" + urlencode(
+                append_work_year_query(bank_qs, request)
+            )
         return _browse_filter_response(
             request,
             "bank_transactions.html",
@@ -4835,7 +5854,7 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
                 "page": page,
                 "page_size": page_size,
                 "has_prev": page > 1,
-                "has_next": len(rows) >= page_size,
+                "has_next": bank_has_next,
                 "q": query,
                 "bank_id": bank_id,
                 "from_date": bank_from,
@@ -4848,6 +5867,7 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
                 "bank_regiva_msg": unquote(request.query_params.get("regiva_apply") or ""),
                 "bank_regiva_err": unquote(request.query_params.get("regiva_apply_err") or ""),
                 "resume_id": _parse_resume_id(request),
+                "only_bonifico_unmatched": only_bonifico_unmatched,
             },
             section="bank",
             from_date=bank_from,
@@ -4921,7 +5941,6 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
         conn_pn = sqlite3.connect(db)
         try:
             ensure_extended_schema(conn_pn)
-            _enrich_bank_rows_regiva_suggest(conn_pn, paypal_rows)
             enrich_payment_rows_goodbarber_suggest(conn_pn, paypal_rows, channel="paypal")
             _enrich_pn_note_links(conn_pn, paypal_rows)
         finally:
@@ -5015,6 +6034,7 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
                 "cc_custom_filter": cc_custom,
                 "cc_reset_url": cc_reset_url,
                 "cc_import_msg": unquote(request.query_params.get("ccm") or ""),
+                "cc_import_err": unquote(request.query_params.get("cce") or ""),
                 "resume_id": _parse_resume_id(request),
             },
             section="credit_card",
@@ -5172,6 +6192,10 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
         order_q = (request.query_params.get("order_q") or "").strip()
         total_min_q = (request.query_params.get("total_min") or "").strip()
         total_max_q = (request.query_params.get("total_max") or "").strip()
+        senza_incasso_q = (request.query_params.get("senza_incasso") or "").strip() == "1"
+        vedi_tutti_q = (request.query_params.get("vedi_tutti") or "").strip() == "1"
+        include_zero_q = (request.query_params.get("include_zero") or "").strip() == "1"
+        show_zero_totals = vedi_tutti_q or include_zero_q
         fp: dict[str, str] = {"page_size": str(page_size)}
         if from_date_q:
             fp["from_date"] = from_date_q
@@ -5183,9 +6207,20 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
             fp["total_min"] = total_min_q
         if total_max_q:
             fp["total_max"] = total_max_q
+        if senza_incasso_q:
+            fp["senza_incasso"] = "1"
+        shopify_filter_qs_relevant = urlencode(fp)
+        if show_zero_totals:
+            fp["vedi_tutti"] = "1"
         shopify_filter_qs = urlencode(fp)
         has_filters = bool(
-            from_date_q or to_date_q or order_q or total_min_q or total_max_q
+            from_date_q
+            or to_date_q
+            or order_q
+            or total_min_q
+            or total_max_q
+            or senza_incasso_q
+            or show_zero_totals
         )
         return templates.TemplateResponse(
             request,
@@ -5202,7 +6237,11 @@ def browse(request: Request, table: str, page: int = 1, page_size: int = 50):
                 "order_q": order_q,
                 "total_min": total_min_q,
                 "total_max": total_max_q,
+                "senza_incasso": senza_incasso_q,
+                "vedi_tutti": show_zero_totals,
+                "senza_incasso_count": senza_incasso_count,
                 "shopify_filter_qs": shopify_filter_qs,
+                "shopify_filter_qs_relevant": shopify_filter_qs_relevant,
                 "has_filters": has_filters,
                 "flash_ssync": unquote(request.query_params.get("ssync") or ""),
                 "flash_ssync_err": unquote(request.query_params.get("ssync_err") or ""),
@@ -5431,21 +6470,9 @@ async def credit_card_update_refs_bulk(request: Request):
         conn = sqlite3.connect(db)
         try:
             ensure_extended_schema(conn)
-            regiva_saves: list[tuple[int, str]] = []
-            for key, value in form.items():
-                if not isinstance(key, str):
-                    continue
-                val = str(value).strip() if value is not None else ""
-                if key.startswith("regiva_"):
-                    try:
-                        tx_id = int(key[7:])
-                    except ValueError:
-                        continue
-                    conn.execute(
-                        "UPDATE credit_card_transactions SET reg_iva = ? WHERE id = ?",
-                        (val or None, tx_id),
-                    )
-                    regiva_saves.append((tx_id, val))
+            regiva_saves = _process_regiva_form_saves(
+                conn, form, table="credit_card_transactions"
+            )
             if regiva_saves:
                 update_bookmark_from_regiva_saves(
                     conn, source=SOURCE_CREDIT_CARD, saves=regiva_saves
@@ -5489,20 +6516,7 @@ async def paypal_update_refs_bulk(request: Request):
         conn = sqlite3.connect(db)
         try:
             ensure_extended_schema(conn)
-            regiva_saves: list[tuple[int, str]] = []
-            for key, value in form.items():
-                if not isinstance(key, str) or not key.startswith("regiva_"):
-                    continue
-                try:
-                    tx_id = int(key[7:])
-                except ValueError:
-                    continue
-                val = str(value).strip() if value is not None else ""
-                conn.execute(
-                    "UPDATE paypal_transactions SET reg_iva = ? WHERE id = ?",
-                    (val or None, tx_id),
-                )
-                regiva_saves.append((tx_id, val))
+            regiva_saves = _process_regiva_form_saves(conn, form, table="paypal_transactions")
             if regiva_saves:
                 update_bookmark_from_regiva_saves(
                     conn, source=SOURCE_PAYPAL, saves=regiva_saves
@@ -5559,16 +6573,7 @@ async def bank_update_refs_bulk(request: Request):
                         "UPDATE bank_transactions SET reconcile_ref = ? WHERE id = ?",
                         (val or None, tx_id),
                     )
-                elif key.startswith("regiva_"):
-                    try:
-                        tx_id = int(key[7:])
-                    except ValueError:
-                        continue
-                    conn.execute(
-                        "UPDATE bank_transactions SET reg_iva = ? WHERE id = ?",
-                        (val or None, tx_id),
-                    )
-                    regiva_saves.append((tx_id, val))
+            regiva_saves = _process_regiva_form_saves(conn, form, table="bank_transactions")
             if regiva_saves:
                 update_bookmark_from_regiva_saves(
                     conn, source=SOURCE_BANK, saves=regiva_saves
@@ -5597,26 +6602,76 @@ async def bank_update_refs_bulk(request: Request):
     )
 
 
-@app.get("/bank/print", response_class=HTMLResponse)
-def bank_print(request: Request, q: str = ""):
-    db = _db_path()
-    if not db.exists():
-        return RedirectResponse("/", status_code=302)
-    bank_from, bank_to, _ = bank_browse_dates(request, section="bank")
+def _pn_note_notes_by_reg_values(
+    db_path: Path, reg_values: list[str] | tuple[str, ...]
+) -> dict[str, str]:
+    """Mappa valore Reg PN → testo Note della nota PN collegata."""
+    regs = sorted({str(v).strip() for v in reg_values if str(v or "").strip()})
+    if not regs:
+        return {}
+    conn = sqlite3.connect(db_path)
+    try:
+        ensure_extended_schema(conn)
+        out: dict[str, str] = {}
+        digit_regs = [r for r in regs if r.isdigit()]
+        if digit_regs:
+            placeholders = ",".join("?" * len(digit_regs))
+            for note_id, notes in conn.execute(
+                f"SELECT id, notes FROM pn_notes WHERE id IN ({placeholders})",
+                [int(x) for x in digit_regs],
+            ):
+                text = str(notes or "").strip()
+                if text:
+                    out[str(int(note_id))] = text
+        missing = [r for r in regs if r not in out]
+        if missing:
+            by_reg = pn_note_ids_by_reg(conn, missing)
+            note_ids = sorted(set(by_reg.values()))
+            if note_ids:
+                placeholders = ",".join("?" * len(note_ids))
+                notes_by_id = {
+                    int(nid): str(notes or "").strip()
+                    for nid, notes in conn.execute(
+                        f"SELECT id, notes FROM pn_notes WHERE id IN ({placeholders})",
+                        note_ids,
+                    )
+                }
+                for reg, nid in by_reg.items():
+                    text = notes_by_id.get(int(nid), "")
+                    if text and reg not in out:
+                        out[reg] = text
+        return out
+    finally:
+        conn.close()
+
+
+def _bank_print_export_rows(
+    db: Path,
+    *,
+    query: str,
+    from_date: str | None,
+    to_date: str | None,
+) -> list[dict[str, object]]:
+    """Righe condivise tra stampa PDF ed export Excel transazioni banca."""
     raw_rows = _fetch_bank_transactions_print(
         db,
-        query=q.strip(),
-        from_date=bank_from or None,
-        to_date=bank_to or None,
+        query=query,
+        from_date=from_date,
+        to_date=to_date,
+    )
+    notes_by_reg = _pn_note_notes_by_reg_values(
+        db, [str(r["reg_iva"] or "") for r in raw_rows]
     )
     rows: list[dict[str, object]] = []
     for r in raw_rows:
         ref = str(r["reconcile_ref"] or "")
+        reg = str(r["reg_iva"] or "").strip()
         order_links = _shopify_order_links_for_bank_row(
             db,
             reconcile_ref=ref,
             shopify_payout_ids=r["shopify_payout_ids"],
             shopify_order_labels=r["shopify_order_labels"],
+            tiktok_payment_ids=r["tiktok_payment_ids"],
         )
         rows.append(
             {
@@ -5628,18 +6683,125 @@ def bank_print(request: Request, q: str = ""):
                 "debit": r["debit"],
                 "credit": r["credit"],
                 "shopify_order_labels": r["shopify_order_labels"],
-                "shopify_payout_ids": r["shopify_payout_ids"],
-                "tiktok_payment_ids": r["tiktok_payment_ids"],
-                "tiktok_fee_amount": (
-                    round(fee_val, 2)
-                    if (fee_val := _parse_amount_eur_like(r["tiktok_fee_amount"])) is not None
-                    else None
-                ),
                 "reconcile_ref": ref,
-                "reg_iva": str(r["reg_iva"] or ""),
+                "reg_iva": reg,
+                "note_pn": notes_by_reg.get(reg, ""),
                 "shopify_order_links": order_links,
             }
         )
+    return rows
+
+
+def _build_bank_transactions_xlsx(
+    rows: list[dict[str, object]],
+    *,
+    q: str,
+    from_date: str,
+    to_date: str,
+) -> bytes:
+    from io import BytesIO
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Banca"
+
+    header_font = Font(bold=True, color="1F3A5F")
+    header_fill = PatternFill("solid", fgColor="D6E4F0")
+    thin = Side(style="thin", color="B8C9DB")
+    header_border = Border(bottom=thin)
+
+    meta_bits = ["Transazioni banca"]
+    if from_date or to_date:
+        meta_bits.append(f"Periodo: {from_date or '…'} – {to_date or '…'}")
+    if q:
+        meta_bits.append(f'Ricerca: "{q}"')
+    meta_bits.append(f"Generato: {datetime.now().strftime('%d/%m/%Y %H:%M')}")
+    ws.append([" · ".join(meta_bits)])
+    ws.cell(row=1, column=1).font = Font(italic=True, color="666666")
+
+    headers = [
+        "prog.",
+        "data_contab",
+        "data_valuta",
+        "periodo",
+        "descrizione",
+        "uscite",
+        "entrate",
+        "ordini",
+        "reg pn",
+        "Note",
+    ]
+    ws.append(headers)
+    header_row = ws.max_row
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=header_row, column=col_idx)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.border = header_border
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    for r in rows:
+        links = r.get("shopify_order_links") or []
+        if links:
+            orders = ", ".join(str(label) for _oid, label in links)
+        else:
+            orders = str(r.get("shopify_order_labels") or "")
+        ws.append(
+            [
+                r.get("progressivo"),
+                r.get("data_contabile") or "",
+                r.get("data_valuta") or "",
+                r.get("statement_period") or "",
+                r.get("description") or "",
+                r.get("debit"),
+                r.get("credit"),
+                orders,
+                r.get("reg_iva") or "",
+                r.get("note_pn") or "",
+            ]
+        )
+        row_idx = ws.max_row
+        for col in (6, 7):
+            cell = ws.cell(row=row_idx, column=col)
+            if cell.value is not None and cell.value != "":
+                try:
+                    cell.value = float(cell.value)
+                    cell.number_format = "#,##0.00"
+                except (TypeError, ValueError):
+                    pass
+        ws.cell(row=row_idx, column=5).alignment = Alignment(
+            wrap_text=True, vertical="top"
+        )
+        ws.cell(row=row_idx, column=10).alignment = Alignment(
+            wrap_text=True, vertical="top"
+        )
+
+    widths = [10, 12, 12, 14, 42, 10, 10, 18, 10, 40]
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.freeze_panes = "A3"
+
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@app.get("/bank/print", response_class=HTMLResponse)
+def bank_print(request: Request, q: str = ""):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    bank_from, bank_to, _ = bank_browse_dates(request, section="bank")
+    rows = _bank_print_export_rows(
+        db,
+        query=q.strip(),
+        from_date=bank_from or None,
+        to_date=bank_to or None,
+    )
     return templates.TemplateResponse(
         request,
         "bank_print.html",
@@ -5648,6 +6810,557 @@ def bank_print(request: Request, q: str = ""):
             "q": q.strip(),
             "generated_at": datetime.now().strftime("%d/%m/%Y %H:%M"),
         },
+    )
+
+
+@app.get("/bank/export.xlsx")
+def bank_export_xlsx(request: Request, q: str = ""):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    bank_from, bank_to, _ = bank_browse_dates(request, section="bank")
+    q_clean = q.strip()
+    rows = _bank_print_export_rows(
+        db,
+        query=q_clean,
+        from_date=bank_from or None,
+        to_date=bank_to or None,
+    )
+    body = _build_bank_transactions_xlsx(
+        rows,
+        q=q_clean,
+        from_date=bank_from or "",
+        to_date=bank_to or "",
+    )
+    filename = f"transazioni_banca_{date.today().isoformat()}.xlsx"
+    return Response(
+        content=body,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _report_incassi_browse_section(canale: str) -> str:
+    return {
+        "bank": "bank",
+        "paypal": "paypal",
+        "card": "credit_card",
+        "mancanti": "report_incassi_mancanti",
+    }.get(normalize_report_channel(canale), "bank")
+
+
+def _report_incassi_mancanti_year(request: Request) -> int:
+    wy = get_work_year_from_request(request)
+    if wy is not None:
+        return wy
+    raw = (request.query_params.get("year") or "").strip()
+    if raw.isdigit() and 1990 <= int(raw) <= 2100:
+        return int(raw)
+    from_date, _to, _c = _report_incassi_date_range(request, "bank")
+    if from_date and len(from_date) >= 4 and from_date[:4].isdigit():
+        return int(from_date[:4])
+    return 2026
+
+
+def _report_incassi_date_range(request: Request, canale: str) -> tuple[str, str, bool]:
+    return report_incassi_dates(
+        request, section=_report_incassi_browse_section(canale)
+    )
+
+
+def _report_incassi_bank_rows(
+    db: Path,
+    *,
+    from_date: str | None,
+    to_date: str | None,
+    query: str,
+    work_year: int | None = None,
+) -> list[dict[str, object]]:
+    raw_rows = _fetch_bank_transactions_print(
+        db,
+        query=query.strip(),
+        from_date=from_date or None,
+        to_date=to_date or None,
+    )
+    rows: list[dict[str, object]] = [
+        _report_incassi_build_bank_row(db, r) for r in raw_rows
+    ]
+    _report_incassi_enrich_rows(db, rows, channel="bank", work_year=work_year)
+    return rows
+
+
+def _report_incassi_build_bank_row(db: Path, r: sqlite3.Row) -> dict[str, object]:
+    ref = str(r["reconcile_ref"] or "")
+    order_links = _shopify_order_links_for_bank_row(
+        db,
+        reconcile_ref=ref,
+        shopify_payout_ids=r["shopify_payout_ids"],
+        shopify_order_labels=r["shopify_order_labels"],
+        tiktok_payment_ids=r["tiktok_payment_ids"],
+    )
+    return {
+        "progressivo": r["progressivo"],
+        "id": r["id"],
+        "data_contabile": _format_iso_date_to_it(r["booking_date"]),
+        "data_valuta": _format_iso_date_to_it(r["value_date"]),
+        "statement_period": r["statement_period"],
+        "description": r["description"],
+        "debit": r["debit"],
+        "credit": r["credit"],
+        "shopify_order_labels": r["shopify_order_labels"],
+        "shopify_payout_ids": r["shopify_payout_ids"],
+        "tiktok_payment_ids": r["tiktok_payment_ids"],
+        "tiktok_fee_amount": (
+            round(fee_val, 2)
+            if (fee_val := _parse_amount_eur_like(r["tiktok_fee_amount"])) is not None
+            else None
+        ),
+        "reconcile_ref": ref,
+        "reg_iva": str(r["reg_iva"] or ""),
+        "order_label": r["order_label"],
+        "booking_date": r["booking_date"],
+        "reg_iva_suggested": "",
+        "match_warning": "",
+        "report_note": str(r["report_note"] or ""),
+        "shopify_order_links": order_links,
+    }
+
+
+def _report_incassi_build_paypal_row(db: Path, r: sqlite3.Row) -> dict[str, object]:
+    ref = str(r["reconcile_ref"] or "")
+    order_links = _shopify_order_links_for_bank_row(
+        db,
+        reconcile_ref=ref,
+        shopify_payout_ids=None,
+        shopify_order_labels=r["shopify_order_labels"],
+    )
+    return {
+        "progressivo": r["progressivo"],
+        "id": r["id"],
+        "data_contabile": _format_iso_date_to_it(r["booking_date"]),
+        "data_valuta": _format_iso_date_to_it(r["value_date"]),
+        "description": r["description"],
+        "debit": r["debit"],
+        "credit": r["credit"],
+        "fee_amount": r["fee_amount"],
+        "shopify_order_labels": r["shopify_order_labels"],
+        "reconcile_ref": ref,
+        "reg_iva": str(r["reg_iva"] or ""),
+        "reg_iva_suggested": "",
+        "match_warning": "",
+        "report_note": str(r["report_note"] or ""),
+        "shopify_order_links": order_links,
+    }
+
+
+def _report_incassi_build_card_row(db: Path, r: sqlite3.Row) -> dict[str, object]:
+    ref = str(r["reconcile_ref"] or "")
+    order_links = _shopify_order_links_for_bank_row(
+        db,
+        reconcile_ref=ref,
+        shopify_payout_ids=None,
+        shopify_order_labels=None,
+    )
+    return {
+        "progressivo": r["progressivo"],
+        "id": r["id"],
+        "operation_date_it": _format_iso_date_to_it(r["operation_date"]),
+        "booking_date_it": _format_iso_date_to_it(r["booking_date"]),
+        "card_reference": r["card_reference"],
+        "description": r["description"],
+        "amount_eur": r["amount_eur"],
+        "debit": r["debit"],
+        "credit": r["credit"],
+        "currency_original": r["currency_original"],
+        "amount_original": r["amount_original"],
+        "commission": r["commission"],
+        "reconcile_ref": ref,
+        "reg_iva": str(r["reg_iva"] or ""),
+        "reg_iva_suggested": "",
+        "match_warning": "",
+        "report_note": str(r["report_note"] or ""),
+        "shopify_order_links": order_links,
+    }
+
+
+def _report_incassi_enrich_rows(
+    db: Path,
+    rows: list[dict[str, object]],
+    *,
+    channel: str,
+    work_year: int | None = None,
+) -> None:
+    """Arricchisce righe report incassi (REGIVA, fee, note utente).
+
+    Non esegue ``_enrich_bank_rows_match_validation``: valida ogni ordine contro
+    il PDF ricevuta ed è molto costosa su centinaia di movimenti annui; le note
+    di sistema restano vuote e si mostra solo ``report_note`` salvata dall'utente.
+    """
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        _enrich_bank_rows_regiva_suggest(conn, rows)
+        if channel == "bank":
+            _enrich_bank_rows_bonifico_suggest(conn, rows)
+        _enrich_pn_note_links(conn, rows, preferred_year=work_year)
+        for row in rows:
+            apply_report_incassi_fields(conn, row, channel=channel)
+    finally:
+        conn.close()
+
+
+def _report_incassi_row_by_id(
+    db: Path,
+    *,
+    canale: str,
+    row_id: int,
+    work_year: int | None = None,
+) -> dict[str, object] | None:
+    channel = normalize_report_channel(canale)
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    try:
+        ensure_extended_schema(conn)
+        if channel == "paypal":
+            r = conn.execute(
+                """
+                SELECT
+                  1 AS progressivo,
+                  id, booking_date, value_date, description, debit, credit, fee_amount,
+                  shopify_order_labels, reconcile_ref, reg_iva, report_note
+                FROM paypal_transactions WHERE id = ?
+                """,
+                (row_id,),
+            ).fetchone()
+            if r is None:
+                return None
+            row = _report_incassi_build_paypal_row(db, r)
+        elif channel == "card":
+            r = conn.execute(
+                """
+                SELECT
+                  1 AS progressivo,
+                  id, operation_date, booking_date, card_reference, description,
+                  amount_eur, debit, credit, currency_original, amount_original,
+                  commission, reg_iva, reconcile_ref, report_note
+                FROM credit_card_transactions WHERE id = ?
+                """,
+                (row_id,),
+            ).fetchone()
+            if r is None:
+                return None
+            row = _report_incassi_build_card_row(db, r)
+        else:
+            r = conn.execute(
+                """
+                SELECT
+                  1 AS progressivo,
+                  id, booking_date, value_date, statement_period, description,
+                  debit, credit, shopify_order_labels, tiktok_payment_ids,
+                  shopify_payout_ids, tiktok_fee_amount, reconcile_ref, reg_iva,
+                  order_label, report_note
+                FROM bank_transactions WHERE id = ?
+                """,
+                (row_id,),
+            ).fetchone()
+            if r is None:
+                return None
+            row = _report_incassi_build_bank_row(db, r)
+    finally:
+        conn.close()
+    _report_incassi_enrich_rows(db, [row], channel=channel, work_year=work_year)
+    return row
+
+
+def _report_incassi_paypal_rows(
+    db: Path,
+    *,
+    from_date: str | None,
+    to_date: str | None,
+    query: str,
+    work_year: int | None = None,
+) -> list[dict[str, object]]:
+    raw_rows = _fetch_paypal_transactions_report(
+        db,
+        query=query.strip(),
+        from_date=from_date or None,
+        to_date=to_date or None,
+    )
+    rows: list[dict[str, object]] = [
+        _report_incassi_build_paypal_row(db, r) for r in raw_rows
+    ]
+    _report_incassi_enrich_rows(db, rows, channel="paypal", work_year=work_year)
+    return rows
+
+
+def _report_incassi_card_rows(
+    db: Path,
+    *,
+    from_date: str | None,
+    to_date: str | None,
+    query: str,
+    work_year: int | None = None,
+) -> list[dict[str, object]]:
+    raw_rows = _fetch_credit_card_transactions_report(
+        db,
+        query=query.strip(),
+        from_date=from_date or None,
+        to_date=to_date or None,
+    )
+    rows: list[dict[str, object]] = [
+        _report_incassi_build_card_row(db, r) for r in raw_rows
+    ]
+    _report_incassi_enrich_rows(db, rows, channel="card", work_year=work_year)
+    return rows
+
+
+def _report_incassi_rows(
+    db: Path,
+    *,
+    canale: str,
+    from_date: str | None,
+    to_date: str | None,
+    query: str,
+    work_year: int | None = None,
+) -> list[dict[str, object]]:
+    if canale == "paypal":
+        return _report_incassi_paypal_rows(
+            db,
+            from_date=from_date,
+            to_date=to_date,
+            query=query,
+            work_year=work_year,
+        )
+    if canale == "card":
+        return _report_incassi_card_rows(
+            db,
+            from_date=from_date,
+            to_date=to_date,
+            query=query,
+            work_year=work_year,
+        )
+    return _report_incassi_bank_rows(
+        db,
+        from_date=from_date,
+        to_date=to_date,
+        query=query,
+        work_year=work_year,
+    )
+
+
+def _registro_corrispettivi_year(request: Request, year: int | None = None) -> int:
+    if year is not None and 1990 <= year <= 2100:
+        return year
+    wy = get_work_year_from_request(request)
+    if wy is not None:
+        return wy
+    return 2026
+
+
+@app.get("/registro-corrispettivi", response_class=HTMLResponse)
+def registro_corrispettivi_page(request: Request, year: int | None = None):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    selected_year = _registro_corrispettivi_year(request, year)
+    rows, stats = load_registro_corrispettivi(db, selected_year)
+    summary = registro_corrispettivi_summary(rows, stats)
+    return templates.TemplateResponse(
+        request,
+        "registro_corrispettivi.html",
+        {
+            **_work_year_template_context(request),
+            "year": selected_year,
+            "rows": rows,
+            "summary": summary,
+            "preview_columns": registro_preview_columns(rows),
+            "export_url": f"/registro-corrispettivi/export?year={selected_year}",
+            "flash_ok": unquote(request.query_params.get("ok") or ""),
+            "flash_err": unquote(request.query_params.get("err") or ""),
+        },
+    )
+
+
+@app.get("/registro-corrispettivi/export")
+def registro_corrispettivi_export(request: Request, year: int | None = None):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    selected_year = _registro_corrispettivi_year(request, year)
+    body = export_registro_corrispettivi_bytes(db, selected_year)
+    filename = registro_corrispettivi_filename(selected_year)
+    return Response(
+        content=body,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/report/incassi", response_class=HTMLResponse)
+def report_incassi_page(request: Request, canale: str = "bank", q: str = ""):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    channel = normalize_report_channel(canale)
+    section = _report_incassi_browse_section(channel)
+    query = saved_browse_query(request, section=section, query=q.strip())
+    work_year = get_work_year_from_request(request)
+    from_date, to_date, custom_filter = _report_incassi_date_range(request, channel)
+    mancanti_year = _report_incassi_mancanti_year(request)
+    if channel == "mancanti":
+        rows = load_report_incassi_mancanti(db, mancanti_year, query=query)
+        missing_receipt_count = 0
+    else:
+        rows = _report_incassi_rows(
+            db,
+            canale=channel,
+            from_date=from_date or None,
+            to_date=to_date or None,
+            query=query,
+            work_year=work_year,
+        )
+        missing_receipt_count = len(missing_receipt_order_ids_from_report_rows(rows))
+    qs_base: dict[str, str] = {"canale": channel}
+    if query:
+        qs_base["q"] = query
+    if custom_filter and channel != "mancanti":
+        qs_base[BANK_APPLY_FILTER_QS] = "1"
+        qs_base["from_date"] = from_date
+        qs_base["to_date"] = to_date
+    reset_qs = dict(qs_base)
+    reset_qs[BROWSE_CLEAR_FILTER_QS] = "1"
+    mostra_tutti_active = report_incassi_skip_work_year(request)
+    mostra_tutti_qs = dict(qs_base)
+    mostra_tutti_qs[REPORT_INCASSI_MOSTRA_TUTTI_QS] = "1"
+    tab_qs = {k: v for k, v in qs_base.items() if k != "canale"}
+    return _browse_filter_response(
+        request,
+        "report_incassi.html",
+        {
+            "canale": channel,
+            "rows": rows,
+            "columns": REPORT_COLUMNS_BY_CHANNEL[channel],
+            "q": query,
+            "from_date": from_date,
+            "to_date": to_date,
+            "custom_filter": custom_filter,
+            "missing_receipt_count": missing_receipt_count,
+            "mancanti_year": mancanti_year,
+            "mostra_tutti_active": mostra_tutti_active,
+            "flash_gmr": unquote(request.query_params.get("gmr") or ""),
+            "flash_gmr_err": unquote(request.query_params.get("gmr_err") or ""),
+            "export_url": "/report/incassi/export.csv?"
+            + urlencode(append_report_incassi_query(qs_base, request)),
+            "reset_url": "/report/incassi?"
+            + urlencode(append_report_incassi_query(reset_qs, request)),
+            "mostra_tutti_url": "/report/incassi?"
+            + urlencode(append_report_incassi_query(mostra_tutti_qs, request)),
+            "tab_urls": {
+                c: "/report/incassi?"
+                + urlencode(
+                    append_report_incassi_query({**tab_qs, "canale": c}, request)
+                )
+                for c in ("bank", "paypal", "card", "mancanti")
+            },
+        },
+        section=section,
+        from_date=from_date,
+        to_date=to_date,
+        custom=custom_filter,
+        q=query,
+    )
+
+
+@app.post("/report/incassi/generate-missing-receipts")
+async def report_incassi_generate_missing_receipts(
+    request: Request, canale: str = "bank", q: str = ""
+):
+    """Genera ricevute per ordini senza ricevuta nel filtro report incassi corrente."""
+    db = _db_path()
+    data_dir = _data_dir()
+    channel = normalize_report_channel(canale)
+    section = _report_incassi_browse_section(channel)
+    query = saved_browse_query(request, section=section, query=q.strip())
+    work_year = get_work_year_from_request(request)
+    from_date, to_date, custom_filter = _report_incassi_date_range(request, channel)
+    qs_base: dict[str, str] = {"canale": channel}
+    if query:
+        qs_base["q"] = query
+    if custom_filter:
+        qs_base[BANK_APPLY_FILTER_QS] = "1"
+        qs_base["from_date"] = from_date
+        qs_base["to_date"] = to_date
+    return_base = "/report/incassi?" + urlencode(
+        append_report_incassi_query(qs_base, request)
+    )
+    try:
+        if not db.exists():
+            raise ValueError("Database non trovato")
+        rows = _report_incassi_rows(
+            db,
+            canale=channel,
+            from_date=from_date or None,
+            to_date=to_date or None,
+            query=query,
+            work_year=work_year,
+        )
+        generated, skipped, errors = generate_missing_receipts_for_orders(
+            db_path=db,
+            report_rows=rows,
+            data_dir=data_dir,
+        )
+        parts: list[str] = []
+        if generated:
+            parts.append(f"{generated} ricevute generate")
+        if skipped:
+            parts.append(f"{skipped} già presenti")
+        if not generated and not skipped and not errors:
+            parts.append("Nessun ordine senza ricevuta nel filtro corrente")
+        if errors:
+            parts.append(f"{len(errors)} errori")
+        msg = "; ".join(parts) if parts else "Nessuna operazione"
+        qs = urlencode({"gmr": msg})
+        if errors:
+            detail = "; ".join(f"#{oid}: {em}" for oid, em in errors[:5])
+            if len(errors) > 5:
+                detail += f" … (+{len(errors) - 5})"
+            qs += "&" + urlencode({"gmr_err": detail})
+    except Exception as e:
+        _log.exception("report_incassi_generate_missing_receipts failed")
+        qs = urlencode({"gmr_err": str(e)})
+    sep = "&" if "?" in return_base else "?"
+    return RedirectResponse(url=f"{return_base}{sep}{qs}", status_code=303)
+
+
+@app.get("/report/incassi/export.csv")
+def report_incassi_export(request: Request, canale: str = "bank", q: str = ""):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    channel = normalize_report_channel(canale)
+    section = _report_incassi_browse_section(channel)
+    query = saved_browse_query(request, section=section, query=q.strip())
+    work_year = get_work_year_from_request(request)
+    from_date, to_date, _custom = _report_incassi_date_range(request, channel)
+    if channel == "mancanti":
+        rows = load_report_incassi_mancanti(
+            db, _report_incassi_mancanti_year(request), query=query
+        )
+    else:
+        rows = _report_incassi_rows(
+            db,
+            canale=channel,
+            from_date=from_date or None,
+            to_date=to_date or None,
+            query=query,
+            work_year=work_year,
+        )
+    body = report_incassi_csv(rows, channel)
+    filename = f"report_incassi_{channel}.csv"
+    return Response(
+        content="\ufeff" + body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
@@ -5822,6 +7535,7 @@ def _pn_note_for_template(row: dict) -> dict[str, object]:
         "reg_pn": row.get("reg_pn") or "",
         "notes": row.get("notes") or "",
         "resolved": bool(row.get("resolved")),
+        "next_year_flag": bool(row.get("next_year_flag")),
         "attachment_original_name": row.get("attachment_original_name") or "",
     }
 
@@ -5839,31 +7553,209 @@ def _order_labels_for_bank_regiva_suggest(
         row.get("shopify_order_labels"),
         row.get("order_label"),
     )
-    if not labels:
-        link_labels = [
-            str(lbl).strip()
-            for _oid, lbl in (row.get("shopify_order_links") or [])
-            if str(lbl or "").strip()
-        ]
-        if link_labels:
-            labels = link_labels
+    link_labels = [
+        str(lbl).strip()
+        for _oid, lbl in (row.get("shopify_order_links") or [])
+        if str(lbl or "").strip() and is_shopify_order_label(str(lbl))
+    ]
+    if link_labels:
+        seen = set(labels)
+        merged = list(labels)
+        for lbl in link_labels:
+            if lbl not in seen:
+                merged.append(lbl)
+                seen.add(lbl)
+        labels = merged
     payout_ids = _payout_ids_for_bank_order_links(
         str(row.get("reconcile_ref") or ""),
         row.get("shopify_payout_ids"),
     )
-    if not payout_ids:
+    if payout_ids:
+        payout_text = _shopify_order_labels_from_payout_ids(conn, payout_ids) or ""
+        payout_labels = effective_order_labels(payout_text, None)
+        seen = set(labels)
+        merged = list(labels)
+        for pl in payout_labels:
+            if pl not in seen:
+                merged.append(pl)
+                seen.add(pl)
+        labels = merged
+    if labels:
         return labels
-    payout_text = _shopify_order_labels_from_payout_ids(conn, payout_ids) or ""
-    payout_labels = effective_order_labels(payout_text, None)
-    if not payout_labels:
+    tt_pids = _parse_tiktok_payment_ids_from_bank(
+        row.get("reconcile_ref"),
+        row.get("tiktok_payment_ids"),
+    )
+    if not tt_pids:
         return labels
+    tt_links = _shopify_order_links_from_tiktok_payment_ids(conn, tt_pids)
     seen = set(labels)
     merged = list(labels)
-    for pl in payout_labels:
-        if pl not in seen:
-            merged.append(pl)
-            seen.add(pl)
+    for _sid, lbl in tt_links:
+        if lbl and lbl not in seen:
+            merged.append(lbl)
+            seen.add(lbl)
     return merged
+
+
+def _bank_row_is_tiktok_match(row: dict[str, object]) -> bool:
+    """Delta importo banca: solo incassi TikTok (promo con settlement ≠ ordine SH)."""
+    ref_u = str(row.get("reconcile_ref") or "").strip().upper()
+    if ref_u.startswith("TT:"):
+        return True
+    return bool(
+        _parse_tiktok_payment_ids_from_bank(
+            row.get("reconcile_ref"),
+            row.get("tiktok_payment_ids"),
+        )
+    )
+
+
+def _enrich_bank_rows_match_validation(
+    conn: sqlite3.Connection,
+    rows: list[dict[str, object]],
+    *,
+    archive_dir: Path,
+) -> None:
+    """Delta importo banca vs ordini collegati (colonna Delta, non RegPN)."""
+    _ = archive_dir
+    for row in rows:
+        row.setdefault("match_warning", "")
+        row.setdefault("amount_delta", "")
+        if not _bank_row_is_tiktok_match(row):
+            continue
+        links = row.get("shopify_order_links") or []
+        order_ids = [int(oid) for oid, _lbl in links if oid]
+        if not order_ids:
+            continue
+        try:
+            credit = float(row.get("credit") or 0)
+        except (TypeError, ValueError):
+            continue
+        if is_bank_outgoing_movement(
+            row.get("description"), row.get("debit"), row.get("credit")
+        ):
+            continue
+        if credit <= 0:
+            continue
+        totals: list[float] = []
+        placeholders = ",".join("?" * len(order_ids))
+        for _sid, total in conn.execute(
+            f"""
+            SELECT shopify_order_id, total_sales
+            FROM shopify_orders
+            WHERE shopify_order_id IN ({placeholders})
+            """,
+            order_ids,
+        ).fetchall():
+            if total is not None:
+                try:
+                    totals.append(float(total))
+                except (TypeError, ValueError):
+                    pass
+        amount_ok, amount_reason = bank_credit_matches_order_totals(credit, totals)
+        if not amount_ok:
+            row["amount_delta"] = amount_reason
+
+
+def _shopify_order_gross_total(
+    conn: sqlite3.Connection,
+    order_ids: list[int],
+) -> float | None:
+    if not order_ids:
+        return None
+    cur = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shopify_orders'"
+    )
+    if cur.fetchone() is None:
+        return None
+    placeholders = ",".join("?" * len(order_ids))
+    row = conn.execute(
+        f"""
+        SELECT SUM(COALESCE(total_sales, 0))
+        FROM shopify_orders
+        WHERE shopify_order_id IN ({placeholders})
+        """,
+        order_ids,
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    total = float(row[0])
+    if abs(total) < 0.0001:
+        return None
+    return round(total, 2)
+
+
+def _shopify_payout_gross_total(
+    conn: sqlite3.Connection,
+    payout_ids: list[str],
+) -> float | None:
+    if not payout_ids:
+        return None
+    cur = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shopify_payments'"
+    )
+    if cur.fetchone() is None:
+        return None
+    placeholders = ",".join("?" * len(payout_ids))
+    row = conn.execute(
+        f"""
+        SELECT SUM(COALESCE(gross_amount, 0))
+        FROM shopify_payments
+        WHERE shopify_payout_id IN ({placeholders})
+        """,
+        payout_ids,
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    total = float(row[0])
+    if abs(total) < 0.0001:
+        return None
+    return round(total, 2)
+
+
+def _enrich_bank_rows_payment_totals(
+    conn: sqlite3.Connection,
+    rows: list[dict[str, object]],
+) -> None:
+    """Lordo e commissione del pagamento collegato (TikTok fee, Shopify payout, ordini SH)."""
+    for row in rows:
+        commission = fee_eur_bank(
+            conn,
+            tiktok_fee_amount=row.get("tiktok_fee_amount"),
+            reconcile_ref=row.get("reconcile_ref"),
+            shopify_payout_ids=row.get("shopify_payout_ids"),
+        )
+        row["payment_commission"] = commission
+
+        gross: float | None = None
+        credit = _parse_amount_eur_like(row.get("credit"))
+        if credit is not None and commission is not None:
+            gross = round(credit + commission, 2)
+
+        if gross is None:
+            payout_ids = parse_shopify_payout_ids(
+                reconcile_ref=row.get("reconcile_ref"),
+                shopify_payout_ids=row.get("shopify_payout_ids"),
+            )
+            gross = _shopify_payout_gross_total(conn, payout_ids)
+
+        if gross is None:
+            order_ids: list[int] = []
+            for oid_raw, _lbl in row.get("shopify_order_links") or []:
+                try:
+                    oid = int(oid_raw)
+                except (TypeError, ValueError):
+                    continue
+                if oid > 0:
+                    order_ids.append(oid)
+            if not order_ids:
+                order_ids = _shopify_order_ids_from_reconcile_ref(
+                    str(row.get("reconcile_ref") or "")
+                )
+            gross = _shopify_order_gross_total(conn, order_ids)
+
+        row["payment_gross"] = gross
 
 
 def _enrich_bank_rows_regiva_suggest(
@@ -5873,17 +7765,20 @@ def _enrich_bank_rows_regiva_suggest(
     """Suggerisce reg IVA da indice ricevute; colonna ordini resta sempre l'ordine Shopify."""
     for row in rows:
         order_lbls = _order_labels_for_bank_regiva_suggest(conn, row)
+        labels_for_suggest = ""
         if order_lbls:
-            row["shopify_order_labels"] = "|".join(order_lbls)
-        if not str(row.get("reg_iva") or "").strip():
-            suggested = suggest_regiva_for_bank_row(
-                conn,
-                reconcile_ref=row.get("reconcile_ref"),
-                shopify_order_labels=row.get("shopify_order_labels"),
-                order_label=row.get("order_label"),
-            )
-            if suggested:
-                row["reg_iva_suggested"] = suggested
+            labels_for_suggest = "|".join(order_lbls)
+            row["shopify_order_labels"] = labels_for_suggest
+        suggested = suggest_regiva_for_bank_row(
+            conn,
+            reconcile_ref=row.get("reconcile_ref"),
+            shopify_order_labels=labels_for_suggest or row.get("shopify_order_labels"),
+            order_label=labels_for_suggest or row.get("order_label"),
+            shopify_payout_ids=row.get("shopify_payout_ids"),
+            tiktok_payment_ids=row.get("tiktok_payment_ids"),
+        )
+        if suggested:
+            row["reg_iva_suggested"] = suggested
 
 
 def _bank_row_unmatched_for_bonifico(row: dict[str, object]) -> bool:
@@ -5899,44 +7794,557 @@ def _bank_row_unmatched_for_bonifico(row: dict[str, object]) -> bool:
     return credit > 0 and is_private_incoming_bonifico(row.get("description"))
 
 
+def _bank_row_platform_payout_unreconciled(row: dict[str, object]) -> bool:
+    """Payout piattaforma (PayPal/Stripe/Google) in entrata non ancora riconciliato."""
+    try:
+        credit = float(row.get("credit") or 0)
+    except (TypeError, ValueError):
+        return False
+    if credit <= 0:
+        return False
+    if not is_platform_incoming_bonifico(row.get("description")):
+        return False
+    if str(row.get("shopify_order_labels") or "").strip():
+        return False
+    if str(row.get("reconcile_ref") or "").strip():
+        return False
+    if str(row.get("shopify_payout_ids") or "").strip():
+        return False
+    if str(row.get("reg_iva") or "").strip():
+        return False
+    return True
+
+
 def _enrich_bank_rows_bonifico_suggest(
     conn: sqlite3.Connection,
     rows: list[dict[str, object]],
 ) -> None:
     """Suggerisce ordini Shopify per bonifici privati non abbinate (solo UI)."""
+    from tiktok_shopify_reconcile.bank_match import shopify_order_ids_assigned_on_bank
+
     for row in rows:
         row.setdefault("bonifico_order_suggested", "")
         row.setdefault("bonifico_order_suggested_detail", "")
+        row.setdefault("bonifico_unmatched", False)
+        row.setdefault("bonifico_no_candidate", False)
+        row.setdefault("platform_payout_unmatched", False)
+        # Payout piattaforma non riconciliato: va evidenziato (gestione manuale).
+        row["platform_payout_unmatched"] = _bank_row_platform_payout_unreconciled(row)
         if not _bank_row_unmatched_for_bonifico(row):
             continue
+        # Bonifico privato in entrata ancora da riconciliare (nessun ordine
+        # abbinato e nessun reg PN assegnato): lo evidenziamo nella UI.
+        row["bonifico_unmatched"] = not str(row.get("reg_iva") or "").strip()
+        try:
+            bank_id = int(row.get("id")) if row.get("id") is not None else None
+        except (TypeError, ValueError):
+            bank_id = None
+        assigned = shopify_order_ids_assigned_on_bank(conn, exclude_bank_id=bank_id)
         candidates = suggest_shopify_orders_for_bonifico(
             conn,
             credit=row.get("credit"),
             booking_date=row.get("data_contabile") or row.get("booking_date"),
             description=row.get("description"),
+            exclude_bank_id=bank_id,
+            assigned_order_ids=assigned,
         )
         text = format_bonifico_order_suggestion(candidates)
         if text:
             row["bonifico_order_suggested"] = text
-            reg_s = regiva_suggest_for_bonifico_candidates(conn, candidates)
-            if (
-                reg_s
-                and not str(row.get("reg_iva") or "").strip()
-                and not str(row.get("reg_iva_suggested") or "").strip()
-            ):
-                row["reg_iva_suggested"] = reg_s
             row["bonifico_order_suggested_detail"] = bonifico_suggestion_detail(
                 candidates,
                 payer=extract_bonifico_payer_name(row.get("description")),
-                regiva_display=reg_s or "",
+                regiva_display="",
             )
+        # Nessun ordine candidato: richiede riconciliazione manuale → evidenza forte.
+        row["bonifico_no_candidate"] = bool(row["bonifico_unmatched"]) and not text
 
 
-def _enrich_pn_note_links(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
-    reg_map = pn_note_ids_by_reg(conn, [str(r.get("reg_iva") or "") for r in rows])
+def _enrich_pn_note_links(
+    conn: sqlite3.Connection,
+    rows: list[dict[str, object]],
+    *,
+    preferred_year: int | None = None,
+) -> None:
+    reg_map = pn_note_ids_by_reg(
+        conn,
+        [str(r.get("reg_iva") or "") for r in rows],
+        preferred_year=preferred_year,
+    )
+    note_ids = sorted({int(nid) for nid in reg_map.values() if nid})
+    notes_by_id: dict[int, str] = {}
+    if note_ids:
+        placeholders = ",".join("?" * len(note_ids))
+        for note_id, notes in conn.execute(
+            f"""
+            SELECT id, COALESCE(notes, '')
+            FROM pn_notes
+            WHERE id IN ({placeholders})
+            """,
+            note_ids,
+        ).fetchall():
+            notes_by_id[int(note_id)] = str(notes or "").strip()
     for row in rows:
         reg = str(row.get("reg_iva") or "").strip()
-        row["pn_note_id"] = reg_map.get(reg)
+        note_id = reg_map.get(reg)
+        row["pn_note_id"] = note_id
+        row["pn_note"] = notes_by_id.get(int(note_id), "") if note_id else ""
+
+
+def _process_regiva_form_saves(
+    conn: sqlite3.Connection,
+    form,
+    *,
+    table: str,
+) -> list[tuple[int, str]]:
+    """Salva reg_iva su estratto conto e propaga reg_pn sulla nota PN collegata."""
+    regiva_saves: list[tuple[int, str]] = []
+    for key, value in form.items():
+        if not isinstance(key, str) or not key.startswith("regiva_"):
+            continue
+        try:
+            tx_id = int(key[7:])
+        except ValueError:
+            continue
+        val = str(value).strip() if value is not None else ""
+        old_row = conn.execute(
+            f"SELECT {quote_ident('reg_iva')} FROM {quote_ident(table)} WHERE id = ?",
+            (tx_id,),
+        ).fetchone()
+        old_reg = str(old_row[0]) if old_row and old_row[0] is not None else None
+        note_id: int | None = None
+        pn_key = f"pn_note_{tx_id}"
+        if pn_key in form:
+            try:
+                note_id = int(str(form.get(pn_key) or "").strip()) or None
+            except ValueError:
+                note_id = None
+        sync_pn_note_reg_from_statement_reg(
+            conn,
+            note_id=note_id,
+            old_reg=old_reg,
+            new_reg=val,
+        )
+        if val and reg_pn_is_anomaly(val):
+            ensure_pn_note_for_anomaly_statement_reg(
+                conn,
+                table=table,
+                tx_id=tx_id,
+                reg_pn=val,
+            )
+        conn.execute(
+            f"UPDATE {quote_ident(table)} SET {quote_ident('reg_iva')} = ? WHERE id = ?",
+            (val or None, tx_id),
+        )
+        sync_shopify_orders_reg_pn_from_statement(
+            conn,
+            table=table,
+            tx_id=tx_id,
+            reg_pn=val or None,
+        )
+        regiva_saves.append((tx_id, val))
+    return regiva_saves
+
+
+@app.get("/reg-search/modal", response_class=HTMLResponse)
+def reg_search_modal_fragment(request: Request):
+    """Frammento HTML: movimenti banca/carta/PayPal con un dato reg PN."""
+    reg = (request.query_params.get("reg") or "").strip()
+    db = _db_path()
+    rows: list[dict[str, object]] = []
+    if reg and db.exists():
+        conn = sqlite3.connect(db)
+        try:
+            ensure_extended_schema(conn)
+            rows = search_statement_rows_by_reg(conn, reg)
+        finally:
+            conn.close()
+    return templates.TemplateResponse(
+        request,
+        "reg_search_results_fragment.html",
+        {"reg": reg, "rows": rows},
+    )
+
+
+def _statement_row_for_pn_create_modal(
+    conn: sqlite3.Connection, source_slug: str, row_id: int
+) -> dict[str, object] | None:
+    """Dati riga estratto (+ suggerimento ordine solo per banca) per la modale crea PN."""
+    slug = normalize_statement_slug(source_slug)
+    if not slug:
+        return None
+    table = STATEMENT_TABLE_BY_SLUG[slug]
+    date_expr = {
+        "bank_transactions": (
+            "COALESCE(NULLIF(TRIM(booking_date), ''), NULLIF(TRIM(value_date), ''))"
+        ),
+        "paypal_transactions": (
+            "COALESCE(NULLIF(TRIM(booking_date), ''), NULLIF(TRIM(value_date), ''))"
+        ),
+        "credit_card_transactions": (
+            "COALESCE(NULLIF(TRIM(booking_date), ''), NULLIF(TRIM(operation_date), ''))"
+        ),
+    }[table]
+    extra = ", amount_eur" if table == "credit_card_transactions" else ""
+    row = conn.execute(
+        f"""
+        SELECT id, {date_expr} AS note_date, credit, debit,
+               TRIM(COALESCE(description, '')) AS description,
+               TRIM(COALESCE(reg_iva, '')) AS reg_iva
+               {extra}
+        FROM {table}
+        WHERE id = ?
+        """,
+        (int(row_id),),
+    ).fetchone()
+    if not row:
+        return None
+    note_date = str(row[1] or "").strip()[:10]
+    amount_eur = row[6] if table == "credit_card_transactions" and len(row) > 6 else None
+    from tiktok_shopify_reconcile.pn_notes import statement_row_amount
+
+    amount = statement_row_amount(
+        credit=row[2], debit=row[3], amount_eur=amount_eur
+    )
+    order_label = ""
+    order_date = ""
+    order_date_it = ""
+    order_amount_display = ""
+    if slug == "bank":
+        from tiktok_shopify_reconcile.bank_match import shopify_order_ids_assigned_on_bank
+
+        candidates = suggest_shopify_orders_for_bonifico(
+            conn,
+            credit=row[2],
+            booking_date=note_date,
+            description=row[4],
+            exclude_bank_id=int(row_id),
+            assigned_order_ids=shopify_order_ids_assigned_on_bank(
+                conn, exclude_bank_id=int(row_id)
+            ),
+        )
+        top = candidates[0] if candidates else None
+        order_label = format_bonifico_order_suggestion(candidates) or ""
+        order_date = str((top or {}).get("order_date") or "").strip()[:10]
+        if len(order_date) == 10 and order_date[4] == "-":
+            order_date_it = f"{order_date[8:10]}/{order_date[5:7]}/{order_date[0:4]}"
+        else:
+            order_date_it = order_date
+        try:
+            order_amt_f = (
+                float(top["total_sales"])
+                if top and top.get("total_sales") is not None
+                else None
+            )
+        except (TypeError, ValueError):
+            order_amt_f = None
+        order_amount_display = _format_pn_amount_display(order_amt_f)
+    return {
+        "id": int(row[0]),
+        "note_date": note_date,
+        "amount_display": _format_pn_amount_display(amount),
+        "description": str(row[4] or ""),
+        "reg_iva": str(row[5] or ""),
+        "order_label": order_label,
+        "order_date": order_date,
+        "order_date_it": order_date_it,
+        "order_amount_display": order_amount_display,
+    }
+
+
+def _pn_create_flash_keys(source_slug: str) -> tuple[str, str]:
+    """Query params successo/errore per redirect sugli estratti."""
+    return {
+        "bank": ("bm", "bme"),
+        "paypal": ("pm", "pme"),
+        "card": ("ccm", "cce"),
+    }.get(source_slug, ("bm", "bme"))
+
+
+@app.get("/note-pn/from-statement/{source}/{row_id:int}/modal", response_class=HTMLResponse)
+def pn_note_create_from_statement_modal(
+    request: Request, source: str, row_id: int
+):
+    db = _db_path()
+    if not db.exists():
+        return HTMLResponse("<p class=\"err\">Database non disponibile.</p>", status_code=404)
+    slug = normalize_statement_slug(source)
+    if not slug:
+        return HTMLResponse("<p class=\"err\">Estratto non valido.</p>", status_code=400)
+    default_next = STATEMENT_BROWSE_PATH[STATEMENT_SOURCE_SLUGS[slug]]
+    next_url = _safe_internal_next_url(
+        (request.query_params.get("next") or "").strip(),
+        default=default_next,
+    )
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        row = _statement_row_for_pn_create_modal(conn, slug, row_id)
+        if row is None:
+            return HTMLResponse("<p class=\"err\">Movimento non trovato.</p>", status_code=404)
+        existing_reg = str(row.get("reg_iva") or "").strip()
+        if existing_reg:
+            pref_year = None
+            nd = str(row.get("note_date") or "")[:4]
+            if nd.isdigit():
+                pref_year = int(nd)
+            if pn_note_ids_by_reg(conn, [existing_reg], preferred_year=pref_year).get(
+                existing_reg
+            ):
+                return HTMLResponse(
+                    "<p class=\"err\">Esiste già una nota PN per questo Reg. "
+                    "Aprila dal badge PN.</p>",
+                    status_code=400,
+                )
+        note_date = str(row.get("note_date") or "")[:10]
+        next_reg = next_reg_pn_for_date(conn, note_date) if note_date else str(
+            next_reg_pn_number(conn, date.today().year)
+        )
+    finally:
+        conn.close()
+    return templates.TemplateResponse(
+        request,
+        "pn_note_create_from_statement_modal_fragment.html",
+        {
+            "row": row,
+            "source_slug": slug,
+            "source_label": STATEMENT_LABELS.get(
+                STATEMENT_SOURCE_SLUGS[slug], slug
+            ),
+            "form_action": f"/note-pn/from-statement/{slug}/{row_id}/create",
+            "next_reg_pn": next_reg,
+            "next_url": next_url,
+        },
+    )
+
+
+@app.post("/note-pn/from-statement/{source}/{row_id:int}/create")
+async def pn_note_create_from_statement_post(
+    request: Request, source: str, row_id: int
+):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    slug = normalize_statement_slug(source)
+    default_next = (
+        STATEMENT_BROWSE_PATH[STATEMENT_SOURCE_SLUGS[slug]]
+        if slug
+        else "/browse/bank_transactions"
+    )
+    form = await request.form()
+    next_url = _safe_internal_next_url(
+        str(form.get("next_url") or ""),
+        default=default_next,
+    )
+    ok_key, err_key = _pn_create_flash_keys(slug or "bank")
+    if not slug:
+        sep = "&" if "?" in next_url else "?"
+        return RedirectResponse(
+            url=f"{next_url}{sep}{err_key}={quote('Estratto non valido.', safe='')}",
+            status_code=303,
+        )
+    try:
+        raw_amt = str(form.get("amount") or "").strip()
+        if raw_amt:
+            amount, amount_set = parse_amount_field(raw_amt)
+        else:
+            amount, amount_set = None, False
+        conn = sqlite3.connect(db)
+        try:
+            ensure_extended_schema(conn)
+            _note_id, progressive = create_pn_note_from_statement(
+                conn,
+                slug,
+                row_id,
+                note_date=str(form.get("note_date") or "") or None,
+                amount=amount,
+                amount_set=amount_set,
+                reg_pn=str(form.get("reg_pn") or ""),
+                notes=str(form.get("notes") or ""),
+                next_year_flag=str(form.get("next_year_flag") or "").strip() == "1",
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        sep = "&" if "?" in next_url else "?"
+        target = (
+            f"{next_url}{sep}resume_id={row_id}"
+            f"&{ok_key}={quote(f'Nota PN {progressive} creata.', safe='')}"
+        )
+        return RedirectResponse(url=target, status_code=303)
+    except ValueError as e:
+        sep = "&" if "?" in next_url else "?"
+        return RedirectResponse(
+            url=f"{next_url}{sep}{err_key}={quote(str(e), safe='')}",
+            status_code=303,
+        )
+    except Exception as e:
+        _log.exception("Errore creazione nota PN da %s #%s", slug, row_id)
+        sep = "&" if "?" in next_url else "?"
+        return RedirectResponse(
+            url=f"{next_url}{sep}{err_key}={quote(f'Errore: {e}', safe='')}",
+            status_code=303,
+        )
+
+
+# Alias retrocompatibili (bonifici banca).
+@app.get("/note-pn/from-bank/{bank_id:int}/modal", response_class=HTMLResponse)
+def pn_note_create_from_bank_modal(request: Request, bank_id: int):
+    return pn_note_create_from_statement_modal(request, "bank", bank_id)
+
+
+@app.post("/note-pn/from-bank/{bank_id:int}/create")
+async def pn_note_create_from_bank_post(request: Request, bank_id: int):
+    return await pn_note_create_from_statement_post(request, "bank", bank_id)
+
+
+def _order_row_for_pn_create_modal(
+    conn: sqlite3.Connection, shopify_order_id: int
+) -> dict[str, object] | None:
+    from tiktok_shopify_reconcile.database import ensure_shopify_table
+    from tiktok_shopify_reconcile.receipt_regiva import order_date_sql_expr
+
+    ensure_shopify_table(conn)
+    date_expr = order_date_sql_expr()
+    row = conn.execute(
+        f"""
+        SELECT shopify_order_id,
+               COALESCE(order_label, order_name, '#' || shopify_order_id) AS order_label,
+               total_sales,
+               TRIM(COALESCE(reg_iva, '')) AS reg_iva,
+               substr({date_expr}, 1, 10) AS order_date
+        FROM shopify_orders
+        WHERE shopify_order_id = ?
+        """,
+        (int(shopify_order_id),),
+    ).fetchone()
+    if not row:
+        return None
+    note_date = str(row[4] or "").strip()[:10]
+    try:
+        amount = float(row[2]) if row[2] is not None else None
+    except (TypeError, ValueError):
+        amount = None
+    order_date_it = (
+        f"{note_date[8:10]}/{note_date[5:7]}/{note_date[0:4]}"
+        if len(note_date) == 10 and note_date[4] == "-"
+        else note_date
+    )
+    return {
+        "id": int(row[0]),
+        "note_date": note_date,
+        "amount_display": _format_pn_amount_display(amount),
+        "description": f"Corrispettivo senza incasso · {row[1]}",
+        "reg_iva": str(row[3] or ""),
+        "order_label": str(row[1] or ""),
+        "order_date": note_date,
+        "order_date_it": order_date_it,
+        "order_amount_display": _format_pn_amount_display(amount),
+    }
+
+
+@app.get("/note-pn/from-order/{shopify_order_id:int}/modal", response_class=HTMLResponse)
+def pn_note_create_from_order_modal(request: Request, shopify_order_id: int):
+    db = _db_path()
+    if not db.exists():
+        return HTMLResponse("<p class=\"err\">Database non disponibile.</p>", status_code=404)
+    next_url = _safe_internal_next_url(
+        (request.query_params.get("next") or "").strip(),
+        default="/report/incassi?canale=mancanti",
+    )
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        row = _order_row_for_pn_create_modal(conn, shopify_order_id)
+        if row is None:
+            return HTMLResponse("<p class=\"err\">Ordine non trovato.</p>", status_code=404)
+        existing_reg = str(row.get("reg_iva") or "").strip()
+        if existing_reg:
+            pref_year = None
+            nd = str(row.get("note_date") or "")[:4]
+            if nd.isdigit():
+                pref_year = int(nd)
+            if pn_note_ids_by_reg(conn, [existing_reg], preferred_year=pref_year).get(
+                existing_reg
+            ):
+                return HTMLResponse(
+                    "<p class=\"err\">Esiste già una nota PN per questo Reg. "
+                    "Aprila dal badge PN.</p>",
+                    status_code=400,
+                )
+        note_date = str(row.get("note_date") or "")[:10]
+        next_reg = next_reg_pn_for_date(conn, note_date) if note_date else str(
+            next_reg_pn_number(conn, date.today().year)
+        )
+    finally:
+        conn.close()
+    return templates.TemplateResponse(
+        request,
+        "pn_note_create_from_statement_modal_fragment.html",
+        {
+            "row": row,
+            "source_slug": "order",
+            "source_label": "Ordine",
+            "form_action": f"/note-pn/from-order/{shopify_order_id}/create",
+            "next_reg_pn": next_reg,
+            "next_url": next_url,
+        },
+    )
+
+
+@app.post("/note-pn/from-order/{shopify_order_id:int}/create")
+async def pn_note_create_from_order_post(request: Request, shopify_order_id: int):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    form = await request.form()
+    next_url = _safe_internal_next_url(
+        str(form.get("next_url") or ""),
+        default="/report/incassi?canale=mancanti",
+    )
+    try:
+        raw_amt = str(form.get("amount") or "").strip()
+        if raw_amt:
+            amount, amount_set = parse_amount_field(raw_amt)
+        else:
+            amount, amount_set = None, False
+        conn = sqlite3.connect(db)
+        try:
+            ensure_extended_schema(conn)
+            _note_id, progressive = create_pn_note_from_shopify_order(
+                conn,
+                shopify_order_id,
+                note_date=str(form.get("note_date") or "") or None,
+                amount=amount,
+                amount_set=amount_set,
+                reg_pn=str(form.get("reg_pn") or ""),
+                notes=str(form.get("notes") or ""),
+                next_year_flag=str(form.get("next_year_flag") or "").strip() == "1",
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        sep = "&" if "?" in next_url else "?"
+        return RedirectResponse(
+            url=(
+                f"{next_url}{sep}ok="
+                f"{quote(f'Nota PN {progressive} creata per l’ordine.', safe='')}"
+            ),
+            status_code=303,
+        )
+    except ValueError as e:
+        sep = "&" if "?" in next_url else "?"
+        return RedirectResponse(
+            url=f"{next_url}{sep}err={quote(str(e), safe='')}",
+            status_code=303,
+        )
+    except Exception as e:
+        _log.exception("Errore creazione nota PN da ordine #%s", shopify_order_id)
+        sep = "&" if "?" in next_url else "?"
+        return RedirectResponse(
+            url=f"{next_url}{sep}err={quote(f'Errore: {e}', safe='')}",
+            status_code=303,
+        )
 
 
 @app.get("/note-pn/{note_id:int}/modal", response_class=HTMLResponse)
@@ -5945,6 +8353,10 @@ def pn_note_modal_fragment(request: Request, note_id: int):
     db = _db_path()
     if not db.exists():
         return HTMLResponse("<p class=\"err\">Database non disponibile.</p>", status_code=404)
+    next_url = _safe_internal_next_url(
+        (request.query_params.get("next") or "").strip(),
+        default="/note-pn",
+    )
     conn = sqlite3.connect(db)
     try:
         ensure_extended_schema(conn)
@@ -5958,7 +8370,7 @@ def pn_note_modal_fragment(request: Request, note_id: int):
     return templates.TemplateResponse(
         request,
         "pn_note_modal_fragment.html",
-        {"note": note},
+        {"note": note, "next_url": next_url},
     )
 
 
@@ -5972,6 +8384,9 @@ def pn_notes_page(request: Request):
     status_filter = (request.query_params.get("status") or "all").strip()
     if status_filter not in ("open", "all", "done"):
         status_filter = "all"
+    wy = get_work_year_from_request(request)
+    today = date.today().isoformat()
+    next_reg_pn = "1"
     conn = sqlite3.connect(db)
     try:
         ensure_extended_schema(conn)
@@ -5985,16 +8400,22 @@ def pn_notes_page(request: Request):
         total_in_db = int(
             conn.execute("SELECT COUNT(*) FROM pn_notes").fetchone()[0]
         )
+        # Progressivo suggerito: anno filtro / work year / oggi.
+        if from_date and len(from_date) >= 4 and from_date[:4].isdigit():
+            suggest_year = int(from_date[:4])
+        elif wy is not None:
+            suggest_year = int(wy)
+        else:
+            suggest_year = int(today[:4])
+        next_reg_pn = str(next_reg_pn_number(conn, suggest_year))
     finally:
         conn.close()
     reset_qs: dict[str, str] = {"status": status_filter, "q": q}
-    wy = get_work_year_from_request(request)
     if wy is not None:
         fd_reset, td_reset = work_year_bounds(wy)
         reset_qs["from_date"] = fd_reset
         reset_qs["to_date"] = td_reset
     pn_reset_url = "/note-pn?" + urlencode(reset_qs)
-    today = date.today().isoformat()
     filter_qs = urlencode(
         _pn_notes_filter_qs_dict(
             from_date=from_date,
@@ -6017,6 +8438,7 @@ def pn_notes_page(request: Request):
             "status_filter": status_filter,
             "statement_choices": list(STATEMENT_LABELS.items()),
             "today_iso": today,
+            "next_reg_pn": next_reg_pn,
             "flash_ok": unquote(request.query_params.get("ok") or ""),
             "flash_err": unquote(request.query_params.get("err") or ""),
             "hidden_notes_count": max(0, total_in_db - len(raw_rows)),
@@ -6043,16 +8465,20 @@ async def pn_notes_create(request: Request):
                 statement_source=str(form.get("statement_source") or "") or None,
                 reg_pn=str(form.get("reg_pn") or ""),
                 notes=str(form.get("notes") or ""),
+                next_year_flag=str(form.get("next_year_flag") or "").strip() == "1",
             )
             upload = await _read_pn_upload(form, "attachment")
             if upload:
                 save_pn_note_attachment(conn, note_id, _data_dir(), upload)
+            # Usa la data effettivamente salvata (normalizzata, es. 0025→2025),
+            # così il redirect non filtra la lista su un anno errato.
+            stored = get_pn_note(conn, note_id)
             conn.commit()
         finally:
             conn.close()
         msg = "Nota aggiunta."
         err = ""
-        note_date = str(form.get("note_date") or "")[:10]
+        note_date = str((stored or {}).get("note_date") or "")[:10]
     except ValueError as e:
         msg = ""
         err = str(e)
@@ -6093,6 +8519,7 @@ async def pn_notes_update_bulk(request: Request):
                 "reg_pn_",
                 "notes_",
                 "resolved_",
+                "next_year_flag_",
             ):
                 if key.startswith(prefix):
                     try:
@@ -6110,6 +8537,9 @@ async def pn_notes_update_bulk(request: Request):
                     str(form.get(f"amount_{note_id}") or "")
                 )
                 resolved = str(form.get(f"resolved_{note_id}") or "").strip() == "1"
+                next_year_flag = (
+                    str(form.get(f"next_year_flag_{note_id}") or "").strip() == "1"
+                )
                 note_date = str(form.get(f"note_date_{note_id}") or "")
                 update_pn_note(
                     conn,
@@ -6123,6 +8553,7 @@ async def pn_notes_update_bulk(request: Request):
                     reg_pn=str(form.get(f"reg_pn_{note_id}") or ""),
                     notes=str(form.get(f"notes_{note_id}") or ""),
                     resolved=resolved,
+                    next_year_flag=next_year_flag,
                 )
                 if note_date:
                     note_dates.append(note_date[:10])
@@ -6152,6 +8583,131 @@ async def pn_notes_update_bulk(request: Request):
             err=err,
         ),
         status_code=303,
+    )
+
+
+def _build_pn_notes_xlsx(
+    raw_rows: list[dict],
+    *,
+    scope_label: str,
+    status_label: str,
+    from_date: str,
+    to_date: str,
+    q: str,
+) -> bytes:
+    """Costruisce l'Excel della lista Note PN.
+
+    Sfondo rosa solo sull'intestazione; nessuna barra colorata sulle righe.
+    Le note flag «anno successivo» sono segnalate dalla colonna «Anno succ.».
+    """
+    from io import BytesIO
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Note PN"
+
+    header_font = Font(bold=True, color="7A1F2B")
+    header_fill = PatternFill("solid", fgColor="F8D7DA")
+    thin = Side(style="thin", color="E2C4C8")
+    header_border = Border(bottom=thin)
+
+    meta_bits = [f"Note PN — {scope_label}", f"Stato: {status_label}"]
+    if from_date or to_date:
+        meta_bits.append(f"Periodo: {from_date or '…'} – {to_date or '…'}")
+    if q:
+        meta_bits.append(f'Ricerca: "{q}"')
+    meta_bits.append(f"Generato: {datetime.now().strftime('%d/%m/%Y %H:%M')}")
+    ws.append([" · ".join(meta_bits)])
+    ws.cell(row=1, column=1).font = Font(italic=True, color="666666")
+
+    headers = ["Data", "Importo €", "Estratto", "Reg PN", "Note", "Stato", "Anno succ."]
+    ws.append(headers)
+    header_row = ws.max_row
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=header_row, column=col_idx)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.border = header_border
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    for r in raw_rows:
+        src = str(r.get("statement_source") or "").strip()
+        label = STATEMENT_LABELS.get(src, src) if src else "—"
+        amount = r.get("amount")
+        ws.append(
+            [
+                _format_iso_date_to_it(str(r.get("note_date") or "")),
+                float(amount) if amount is not None else None,
+                label,
+                r.get("reg_pn") or "",
+                r.get("notes") or "",
+                "Risolta" if r.get("resolved") else "Da fare",
+                "SÌ" if r.get("next_year_flag") else "",
+            ]
+        )
+        row_idx = ws.max_row
+        amt_cell = ws.cell(row=row_idx, column=2)
+        amt_cell.number_format = "#,##0.00"
+        ws.cell(row=row_idx, column=7).alignment = Alignment(horizontal="center")
+
+    widths = [12, 12, 14, 10, 55, 10, 11]
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.freeze_panes = "A3"
+
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@app.get("/note-pn/export")
+def pn_notes_export(request: Request):
+    """Esporta la lista Note PN in Excel: tutte o solo quelle con flag 🚩."""
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    from_date, to_date, _custom = _pn_notes_dates(request)
+    q = (request.query_params.get("q") or "").strip()
+    status_filter = (request.query_params.get("status") or "all").strip()
+    if status_filter not in ("open", "all", "done"):
+        status_filter = "all"
+    scope = (request.query_params.get("scope") or "all").strip()
+    if scope not in ("all", "flagged"):
+        scope = "all"
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        raw_rows = list_pn_notes(
+            conn,
+            from_date=from_date or None,
+            to_date=to_date or None,
+            resolved=status_filter,
+            query=q,
+        )
+    finally:
+        conn.close()
+    if scope == "flagged":
+        raw_rows = [r for r in raw_rows if r.get("next_year_flag")]
+    status_labels = {"open": "Da fare", "all": "Tutte", "done": "Risolte"}
+    scope_label = "Solo azioni anno successivo" if scope == "flagged" else "Tutte le note"
+    body = _build_pn_notes_xlsx(
+        raw_rows,
+        scope_label=scope_label,
+        status_label=status_labels.get(status_filter, "Tutte"),
+        from_date=from_date,
+        to_date=to_date,
+        q=q,
+    )
+    suffix = "flag" if scope == "flagged" else "tutte"
+    filename = f"note_pn_{suffix}_{date.today().isoformat()}.xlsx"
+    return Response(
+        content=body,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
@@ -6200,6 +8756,7 @@ async def pn_notes_update(note_id: int, request: Request):
     try:
         amount, amount_set = parse_amount_field(str(form.get("amount") or ""))
         resolved = str(form.get("resolved") or "").strip() == "1"
+        next_year_flag = str(form.get("next_year_flag") or "").strip() == "1"
         conn = sqlite3.connect(db)
         try:
             ensure_extended_schema(conn)
@@ -6216,6 +8773,7 @@ async def pn_notes_update(note_id: int, request: Request):
                 reg_pn=str(form.get("reg_pn") or ""),
                 notes=str(form.get("notes") or ""),
                 resolved=resolved,
+                next_year_flag=next_year_flag,
             )
             if str(form.get("clear_file") or "").strip() == "1":
                 clear_pn_note_attachment(conn, note_id, storage)
@@ -6251,6 +8809,46 @@ async def pn_notes_update(note_id: int, request: Request):
     )
 
 
+@app.post("/note-pn/{note_id:int}/set-resolved")
+async def pn_notes_set_resolved(note_id: int, request: Request):
+    """Imposta/togli il flag «Risolta» (usato anche per i corrispettivi senza incasso)."""
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    form = await request.form()
+    next_url = _safe_internal_next_url(
+        str(form.get("next_url") or ""),
+        default="/note-pn",
+    )
+    resolved = str(form.get("resolved") or "").strip() == "1"
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        if not update_pn_note(conn, note_id, resolved=resolved):
+            sep = "&" if "?" in next_url else "?"
+            return RedirectResponse(
+                url=f"{next_url}{sep}err={quote('Nota non trovata.', safe='')}",
+                status_code=303,
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    msg = "Nota PN segnata come risolta." if resolved else "Nota PN riaperta (non risolta)."
+    sep = "&" if "?" in next_url else "?"
+    if "/browse/bank_transactions" in next_url:
+        key = "bm"
+    elif "/browse/paypal_transactions" in next_url:
+        key = "pm"
+    elif "/browse/credit_card_transactions" in next_url:
+        key = "ccm"
+    else:
+        key = "ok"
+    return RedirectResponse(
+        url=f"{next_url}{sep}{key}={quote(msg, safe='')}",
+        status_code=303,
+    )
+
+
 @app.post("/note-pn/{note_id:int}/delete")
 async def pn_notes_delete(note_id: int, request: Request):
     db = _db_path()
@@ -6258,6 +8856,10 @@ async def pn_notes_delete(note_id: int, request: Request):
         return RedirectResponse("/", status_code=302)
     form = await request.form()
     return_qs = _pn_notes_return_qs_from_form(form)
+    next_url = _safe_internal_next_url(
+        str(form.get("next_url") or ""),
+        default="",
+    )
     conn = sqlite3.connect(db)
     try:
         ensure_extended_schema(conn)
@@ -6265,6 +8867,29 @@ async def pn_notes_delete(note_id: int, request: Request):
         conn.commit()
     finally:
         conn.close()
+    if next_url:
+        sep = "&" if "?" in next_url else "?"
+        # Flash keyed to estratto se possibile, altrimenti generico sulla lista note.
+        flash = quote("Nota PN eliminata.", safe="")
+        if "/browse/bank_transactions" in next_url:
+            return RedirectResponse(
+                url=f"{next_url}{sep}bm={flash}", status_code=303
+            )
+        if "/browse/paypal_transactions" in next_url:
+            return RedirectResponse(
+                url=f"{next_url}{sep}pm={flash}", status_code=303
+            )
+        if "/browse/credit_card_transactions" in next_url:
+            return RedirectResponse(
+                url=f"{next_url}{sep}ccm={flash}", status_code=303
+            )
+        if "/registro-corrispettivi" in next_url:
+            return RedirectResponse(
+                url=f"{next_url}{sep}ok={flash}", status_code=303
+            )
+        return RedirectResponse(
+            url=f"{next_url}{sep}ok={flash}", status_code=303
+        )
     qs = dict(return_qs)
     qs["ok"] = "Nota eliminata."
     return RedirectResponse(
@@ -6503,6 +9128,44 @@ async def activities_upload_attachments(request: Request, activity_id: int):
     conn.close()
     return RedirectResponse(
         url=f"/attivita/{activity_id}?{urlencode({'ok': msg})}",
+        status_code=303,
+    )
+
+
+@app.post("/attivita/{activity_id:int}/delete")
+async def activities_delete(request: Request, activity_id: int):
+    db = _db_path()
+    if not db.exists():
+        return RedirectResponse("/", status_code=302)
+    form = await request.form()
+    next_url = _safe_internal_next_url(
+        str(form.get("next_url") or ""),
+        default="/attivita",
+    )
+    conn = sqlite3.connect(db)
+    try:
+        ensure_extended_schema(conn)
+        ok = delete_activity(conn, activity_id, _data_dir())
+        if not ok:
+            conn.rollback()
+            conn.close()
+            return RedirectResponse(
+                url=f"/attivita?{urlencode({'err': 'Attività non trovata.'})}",
+                status_code=303,
+            )
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        conn.close()
+        _log.exception("Errore eliminazione attività %s", activity_id)
+        return RedirectResponse(
+            url=f"/attivita?{urlencode({'err': f'Errore eliminazione: {e}'})}",
+            status_code=303,
+        )
+    conn.close()
+    sep = "&" if "?" in next_url else "?"
+    return RedirectResponse(
+        url=f"{next_url}{sep}{urlencode({'ok': 'Attività eliminata.'})}",
         status_code=303,
     )
 

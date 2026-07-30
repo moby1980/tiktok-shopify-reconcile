@@ -222,6 +222,30 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_stripe_payout_arrival ON stripe_payouts(arrival_date);
         CREATE INDEX IF NOT EXISTS idx_stripe_payout_bank ON stripe_payouts(bank_transaction_id);
 
+        CREATE TABLE IF NOT EXISTS accounting_entries (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_key TEXT NOT NULL,
+          account_code TEXT,
+          fiscal_year INTEGER NOT NULL,
+          reg_date TEXT NOT NULL,
+          reg_number INTEGER NOT NULL,
+          doc_ref TEXT,
+          causale TEXT,
+          dare REAL NOT NULL DEFAULT 0,
+          avere REAL NOT NULL DEFAULT 0,
+          registro_iva TEXT,
+          row_kind TEXT NOT NULL,
+          rf_numbers TEXT,
+          source_file TEXT NOT NULL,
+          row_hash TEXT NOT NULL UNIQUE,
+          imported_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_accounting_account ON accounting_entries(account_key);
+        CREATE INDEX IF NOT EXISTS idx_accounting_reg ON accounting_entries(reg_number);
+        CREATE INDEX IF NOT EXISTS idx_accounting_kind ON accounting_entries(row_kind);
+        CREATE INDEX IF NOT EXISTS idx_accounting_date ON accounting_entries(reg_date);
+
         CREATE TABLE IF NOT EXISTS reconciliation_matches (
           shopify_order_id INTEGER PRIMARY KEY,
           tiktok_order_id TEXT,
@@ -266,6 +290,49 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_shipping_status ON shipping(status);
         CREATE INDEX IF NOT EXISTS idx_shipping_order ON shipping(shopify_order_id);
 
+        CREATE TABLE IF NOT EXISTS gls_disagiati (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          comune TEXT NOT NULL,
+          cap TEXT NOT NULL,
+          province TEXT,
+          gls_sede TEXT,
+          delivery_days INTEGER NOT NULL DEFAULT 3,
+          source_file TEXT,
+          imported_at TEXT NOT NULL,
+          UNIQUE(cap, comune)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_gls_disagiati_cap ON gls_disagiati(cap);
+        CREATE INDEX IF NOT EXISTS idx_gls_disagiati_comune ON gls_disagiati(comune);
+
+        CREATE TABLE IF NOT EXISTS gls_shipment_monitor (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          num_spedizione TEXT NOT NULL UNIQUE,
+          shipping_id INTEGER REFERENCES shipping(id),
+          shopify_order_id INTEGER,
+          order_name TEXT,
+          source TEXT NOT NULL DEFAULT 'unknown',
+          ship_date TEXT,
+          gls_close_status TEXT,
+          track_status TEXT,
+          track_detail TEXT,
+          last_track_at TEXT,
+          expected_days INTEGER NOT NULL DEFAULT 3,
+          days_in_transit INTEGER,
+          is_disagiata INTEGER NOT NULL DEFAULT 0,
+          shipping_amount_eur REAL,
+          recipient_city TEXT,
+          recipient_name TEXT,
+          recipient_zip TEXT,
+          recipient_province TEXT,
+          alerts TEXT,
+          synced_at TEXT NOT NULL,
+          hidden INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_gls_monitor_ship_date ON gls_shipment_monitor(ship_date);
+        CREATE INDEX IF NOT EXISTS idx_gls_monitor_shopify ON gls_shipment_monitor(shopify_order_id);
+
         CREATE TABLE IF NOT EXISTS pn_notes (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           note_date TEXT NOT NULL,
@@ -274,6 +341,7 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
           reg_pn TEXT,
           notes TEXT,
           resolved INTEGER NOT NULL DEFAULT 0,
+          next_year_flag INTEGER NOT NULL DEFAULT 0,
           attachment_original_name TEXT,
           attachment_stored_name TEXT,
           attachment_mime_type TEXT,
@@ -361,6 +429,8 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE bank_transactions ADD COLUMN reg_iva TEXT")
     if "order_label" not in cols:
         conn.execute("ALTER TABLE bank_transactions ADD COLUMN order_label TEXT")
+    if "report_note" not in cols:
+        conn.execute("ALTER TABLE bank_transactions ADD COLUMN report_note TEXT")
 
     rri_cols = {
         row[1] for row in conn.execute("PRAGMA table_info(receipt_regiva_index)").fetchall()
@@ -379,6 +449,8 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE credit_card_transactions ADD COLUMN reconcile_ref TEXT")
         if "reg_iva" not in cc_cols:
             conn.execute("ALTER TABLE credit_card_transactions ADD COLUMN reg_iva TEXT")
+        if "report_note" not in cc_cols:
+            conn.execute("ALTER TABLE credit_card_transactions ADD COLUMN report_note TEXT")
 
     pt_cols = {row[1] for row in conn.execute("PRAGMA table_info(paypal_transactions)").fetchall()}
     if pt_cols:
@@ -404,6 +476,8 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
                         "UPDATE paypal_transactions SET reg_iva = ?, reconcile_ref = NULL WHERE id = ?",
                         (ref, row[0]),
                     )
+        if "report_note" not in pt_cols:
+            conn.execute("ALTER TABLE paypal_transactions ADD COLUMN report_note TEXT")
 
     rm_cols = {row[1] for row in conn.execute("PRAGMA table_info(reconciliation_matches)").fetchall()}
     if rm_cols and "paypal_transaction_id" not in rm_cols:
@@ -434,6 +508,12 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
         if "recipient_phone" not in sh_cols:
             conn.execute("ALTER TABLE shipping ADD COLUMN recipient_phone TEXT")
 
+    pn_cols = {row[1] for row in conn.execute("PRAGMA table_info(pn_notes)").fetchall()}
+    if pn_cols and "next_year_flag" not in pn_cols:
+        conn.execute(
+            "ALTER TABLE pn_notes ADD COLUMN next_year_flag INTEGER NOT NULL DEFAULT 0"
+        )
+
     act_cols = {row[1] for row in conn.execute("PRAGMA table_info(activities)").fetchall()}
     if act_cols and "description" not in act_cols:
         conn.execute("ALTER TABLE activities ADD COLUMN description TEXT")
@@ -455,13 +535,23 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
         if "chain_note" not in gb_cols:
             conn.execute("ALTER TABLE goodbarber_orders ADD COLUMN chain_note TEXT")
 
+    gm_cols = {row[1] for row in conn.execute("PRAGMA table_info(gls_shipment_monitor)").fetchall()}
+    if gm_cols and "hidden" not in gm_cols:
+        conn.execute(
+            "ALTER TABLE gls_shipment_monitor ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0"
+        )
+    if gm_cols and "recipient_name" not in gm_cols:
+        conn.execute("ALTER TABLE gls_shipment_monitor ADD COLUMN recipient_name TEXT")
+
     ensure_reconciliation_bookmark_schema(conn)
 
     from tiktok_shopify_reconcile.pn_notes import repair_pn_note_typo_years
     from tiktok_shopify_reconcile.paypal_import import repair_paypal_descriptions
+    from tiktok_shopify_reconcile.tiktok import repair_tiktok_payment_dates
 
     repair_pn_note_typo_years(conn)
     repair_paypal_descriptions(conn)
+    repair_tiktok_payment_dates(conn)
 
 
 def rebuild_reconciliation_detail_view(conn: sqlite3.Connection) -> None:

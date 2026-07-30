@@ -1,0 +1,70 @@
+<div class="pn-note-modal-inner">
+  <header class="pn-note-modal-header">
+    <h2 id="receipt-invoice-modal-title" class="pn-note-modal-title">
+      Fattura da ricevuta
+      <span class="pn-note-modal-reg">{{ ctx.order_label }}</span>
+    </h2>
+  </header>
+  <dl class="pn-note-modal-meta">
+    <div><dt>Data emissione</dt><dd>{{ ctx.order_date_display }}</dd></div>
+    <div><dt>Numero fattura</dt><dd>{{ ctx.invoice_display }}</dd></div>
+  </dl>
+  {% if not ctx.uses_detailed_format %}
+  <p class="err">
+    PDF tabellare non disponibile per questo ordine (formato semplificato).
+    Serve anno ≥ {{ receipt_format_from_year }} o righe articolo in DB.
+  </p>
+  {% else %}
+  <form
+    method="post"
+    action="/receipts/{{ ctx.receipt_id }}/invoice"
+    class="js-receipt-invoice-form"
+  >
+    <input type="hidden" name="return_page" value="{{ return_page }}" />
+    <input type="hidden" name="return_page_size" value="{{ return_page_size }}" />
+    {% if return_from_date %}<input type="hidden" name="return_from_date" value="{{ return_from_date }}" />{% endif %}
+    {% if return_to_date %}<input type="hidden" name="return_to_date" value="{{ return_to_date }}" />{% endif %}
+    {% if return_order_q %}<input type="hidden" name="return_order_q" value="{{ return_order_q }}" />{% endif %}
+    {% if return_only_missing %}<input type="hidden" name="return_only_missing" value="1" />{% endif %}
+    <input type="hidden" name="province" value="{{ ctx.province }}" />
+    <p class="muted" style="margin:0 0 0.75rem;">
+      I dati azienda compaiono nel blocco destinatario (CAP città provincia, es. 00143 Roma RM).
+    </p>
+    <div style="display:grid; gap:0.5rem;">
+      <label>
+        Nome azienda
+        <input type="text" name="company_name" value="{{ ctx.company_name }}" required class="bank-input-light" style="width:100%;" autocomplete="organization" />
+      </label>
+      <label>
+        Via
+        <input type="text" name="street" value="{{ ctx.street }}" class="bank-input-light" style="width:100%;" autocomplete="street-address" />
+      </label>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        <label style="flex:1; min-width:8rem;">
+          Città
+          <input type="text" name="city" value="{{ ctx.city }}" class="bank-input-light" style="width:100%;" autocomplete="address-level2" />
+        </label>
+        <label style="width:6rem;">
+          CAP
+          <input type="text" name="cap" value="{{ ctx.cap }}" class="bank-input-light" style="width:100%;" autocomplete="postal-code" />
+        </label>
+      </div>
+      <label>
+        P.IVA
+        <input type="text" name="vat_number" value="{{ ctx.vat_number }}" required class="bank-input-light" style="width:100%;" autocomplete="off" />
+      </label>
+      <label>
+        PEC
+        <input type="email" name="pec" value="{{ ctx.pec }}" class="bank-input-light" style="width:100%;" autocomplete="off" placeholder="es. amministrazione@pec.it" />
+      </label>
+      <label>
+        Codice univoco
+        <input type="text" name="codice_univoco" value="{{ ctx.codice_univoco }}" class="bank-input-light" style="width:100%;" autocomplete="off" placeholder="es. ABCDEFG (SDI)" />
+      </label>
+    </div>
+    <p class="pn-note-modal-footer" style="margin-top:1rem;">
+      <button type="submit" class="bank-btn-soft">Genera PDF fattura</button>
+    </p>
+  </form>
+  {% endif %}
+</div>

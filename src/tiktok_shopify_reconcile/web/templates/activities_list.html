@@ -73,19 +73,29 @@
                 <td>{{ a.due_date or "—" }}</td>
                 <td class="muted">{{ a.note_count or 0 }}</td>
                 <td class="muted">{{ (a.updated_at or "")[:16] }}</td>
-                <td style="white-space:nowrap;">
-                  <a href="/attivita/{{ a.id }}" class="bank-link-soft">Apri</a>
-                  {% if col.status == 'nuovo' %}
-                  · <form method="post" action="/attivita/{{ a.id }}/status" style="display:inline;margin:0;">
+                <td>
+                  <div class="activity-row-actions">
+                    <a href="/attivita/{{ a.id }}" class="bank-btn-soft">Apri</a>
+                    {% if col.status == 'nuovo' %}
+                    <form method="post" action="/attivita/{{ a.id }}/status">
                       <input type="hidden" name="status" value="in_corso" />
-                      <button type="submit" class="bank-link-soft activity-inline-btn">Inizia</button>
+                      <button type="submit" class="bank-btn-soft">Inizia</button>
                     </form>
-                  {% elif col.status == 'in_corso' %}
-                  · <form method="post" action="/attivita/{{ a.id }}/status" style="display:inline;margin:0;">
+                    {% elif col.status == 'in_corso' %}
+                    <form method="post" action="/attivita/{{ a.id }}/status">
                       <input type="hidden" name="status" value="terminato" />
-                      <button type="submit" class="bank-link-soft activity-inline-btn">Termina</button>
+                      <button type="submit" class="bank-btn-soft">Termina</button>
                     </form>
-                  {% endif %}
+                    {% endif %}
+                    <form
+                      method="post"
+                      action="/attivita/{{ a.id }}/delete"
+                      onsubmit="return confirm('Eliminare definitivamente «{{ a.title|e }}»?');"
+                    >
+                      <input type="hidden" name="next_url" value="/attivita" />
+                      <button type="submit" class="bank-btn-soft activity-btn--danger">Elimina</button>
+                    </form>
+                  </div>
                 </td>
               </tr>
               {% else %}
@@ -143,15 +153,19 @@
   .activity-tab-panel.is-open { display: block; }
   .activity-zone-label { margin: 0 0 0.65rem; }
   .activity-badge { margin-left: 0.25rem; }
-  .activity-inline-btn {
-    border: none;
-    background: none;
-    padding: 0;
-    font: inherit;
-    color: #0369a1;
-    cursor: pointer;
-    text-decoration: underline;
+  .activity-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    align-items: center;
   }
+  .activity-row-actions form { margin: 0; }
+  .activity-btn--danger {
+    color: #b91c1c;
+    border-color: #fca5a5;
+    background: #fef2f2;
+  }
+  .activity-btn--danger:hover { background: #fee2e2; }
   @media (max-width: 700px) {
     .activity-tab-headers { grid-template-columns: 1fr; }
     .activity-tab-header { border-right: none; border-bottom: 1px solid rgba(0,0,0,0.08); }

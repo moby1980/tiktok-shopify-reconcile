@@ -54,6 +54,7 @@ def ensure_shopify_table(conn: sqlite3.Connection) -> None:
             "discount_amount",
             "shipping_method",
             "payment_method",
+            "reg_iva",
             *SHOPIFY_ENRICHMENT_COLUMNS,
         ],
         {"shopify_order_id"},

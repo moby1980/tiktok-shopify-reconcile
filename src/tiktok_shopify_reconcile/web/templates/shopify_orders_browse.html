@@ -1,7 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Ordini Shopify{% endblock %}
 {% block content %}
-<div class="card">
+<style>
+  .shopify-orders-page .shopify-orders-table th:first-child,
+  .shopify-orders-page .shopify-orders-table td:first-child {
+    min-width: 7.5rem;
+    white-space: nowrap;
+  }
+</style>
+<div class="card shopify-orders-page">
   <h1>Ordini Shopify</h1>
   {% if flash_ssync %}
   <p class="ok">{{ flash_ssync }}</p>
@@ -72,6 +79,13 @@
         value="{{ to_date }}"
         class="bank-input-light"
       />
+      <label style="display:flex; align-items:center; gap:0.35rem;">
+        <input type="checkbox" name="senza_incasso" value="1" {% if senza_incasso %}checked{% endif %} />
+        Solo senza incasso
+      </label>
+      {% if vedi_tutti %}
+      <input type="hidden" name="vedi_tutti" value="1" />
+      {% endif %}
       <label for="page_size">Righe</label>
       <input
         id="page_size"
@@ -95,19 +109,68 @@
   <p class="muted">Anno globale dalla home: <strong>{{ work_year }}</strong> (usa <em>Azzera filtri</em> per vedere tutti gli ordini senza applicarlo).</p>
   {% endif %}
 
+  {% if not vedi_tutti %}
+  <p class="muted shopify-zero-banner">
+    Ordini a zero esclusi (ebook/prodotti virtuali).
+    <a href="/browse/shopify_orders?{{ shopify_filter_qs_relevant }}&amp;vedi_tutti=1">Vedi tutti</a>
+  </p>
+  {% else %}
+  <p class="muted shopify-zero-banner">
+    Mostrati anche ordini a zero.
+    <a href="/browse/shopify_orders?{{ shopify_filter_qs_relevant }}">Mostra solo rilevanti</a>
+  </p>
+  {% endif %}
+
+  {% if senza_incasso_count is defined and senza_incasso_count > 0 %}
+  <p class="shopify-incasso-banner">
+    <strong>{{ senza_incasso_count }}</strong>
+    ordini bonifico senza incasso banca nel filtro corrente
+    {% if not senza_incasso %}
+    — <a href="/browse/shopify_orders?{{ shopify_filter_qs }}&amp;senza_incasso=1">mostra solo questi</a>
+    {% endif %}
+  </p>
+  {% elif senza_incasso_count is defined %}
+  <p class="muted">Nessun ordine bonifico pagato senza incasso nel filtro corrente.</p>
+  {% endif %}
+
   <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
   <div style="overflow-x:auto;">
-    <table>
+    <table class="shopify-orders-table">
       <thead>
         <tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr>
       </thead>
       <tbody>
-        {% for oid, label, date_disp, rest in rows %}
-        <tr>
+        {% for oid, label, date_disp, reg_pn, associato, incasso, senza_incasso_row, rest in rows %}
+        <tr{% if senza_incasso_row %} class="shopify-no-incasso"{% endif %}>
           <td>
             <a href="/shopify/order/{{ oid }}">{% if label is none %}#{{ oid }}{% else %}{{ label }}{% endif %}</a>
           </td>
           <td>{{ date_disp }}</td>
+          <td>{% if reg_pn %}<strong>{{ reg_pn }}</strong>{% endif %}</td>
+          <td>{% if associato %}<span class="ok">Sì</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td class="shopify-incasso-cell">
+            {% if incasso.kind == 'paypal' %}
+            <span class="ok">{{ incasso.label }}</span>
+            {% elif incasso.kind == 'bonifico_confirmed' %}
+            {% if incasso.bank_id %}
+            <a href="/browse/bank_transactions?bank_id={{ incasso.bank_id }}" class="ok" title="{{ incasso.label }} · {{ incasso.bank_date }}{% if incasso.bank_amount is not none %} · €{{ '%.2f'|format(incasso.bank_amount) }}{% endif %}">{{ incasso.label }}</a>
+            {% else %}
+            <span class="ok" title="Bonifico associato (reg PN su ordine)">{{ incasso.label }}</span>
+            {% endif %}
+            {% elif incasso.bank_id %}
+            <a href="/browse/bank_transactions?bank_id={{ incasso.bank_id }}" title="{{ incasso.label }}">{{ incasso.label }}</a>
+            {% elif incasso.kind == 'bonifico_hint' %}
+            {% if incasso.bonifico_bank_id %}
+            <a href="/browse/bank_transactions?bank_id={{ incasso.bonifico_bank_id }}" class="shopify-incasso-hint" title="{{ incasso.bonifico_detail or incasso.label }}">{{ incasso.label }}</a>
+            {% else %}
+            <span class="shopify-incasso-hint" title="Pagamento bonifico/manual senza traccia banca salvata">{{ incasso.label }}</span>
+            {% endif %}
+            {% elif incasso.kind == 'none' %}
+            <span class="muted">{{ incasso.label }}</span>
+            {% else %}
+            {{ incasso.label }}
+            {% endif %}
+          </td>
           {% for cell in rest %}
           <td>{% if cell is none %}{% else %}{{ cell }}{% endif %}</td>
           {% endfor %}

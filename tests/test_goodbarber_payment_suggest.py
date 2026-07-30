@@ -56,7 +56,7 @@ class TestGoodBarberPaymentSuggestBrowse(unittest.TestCase):
             self.assertEqual(resp.status_code, 200, resp.text[:800])
             self.assertIn("GoodBarber", resp.text)
             self.assertIn("GB #251", resp.text)
-            self.assertIn('data-regiva-suggest="P337"', resp.text)
+            self.assertIn('data-regiva-value="P337"', resp.text)
 
     def test_paypal_browse_shows_hint_without_regiva(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -95,7 +95,7 @@ class TestGoodBarberPaymentSuggestBrowse(unittest.TestCase):
             resp = client.get("/browse/paypal_transactions?page=1&page_size=50")
             self.assertEqual(resp.status_code, 200)
             self.assertIn("GB #268", resp.text)
-            self.assertNotIn("data-regiva-suggest=", resp.text)
+            self.assertNotIn("data-regiva-value=", resp.text)
 
 
 if __name__ == "__main__":

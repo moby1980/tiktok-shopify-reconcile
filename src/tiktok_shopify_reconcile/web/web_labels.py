@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from tiktok_shopify_reconcile.pn_notes import reg_pn_is_anomaly
+
+__all__ = ["reg_pn_is_anomaly"]
+
 SHOPIFY_BROWSE_COL_LABELS: dict[str, str] = {
     "payment_method": "Pagam.",
     "paid_at": "Pagato",
@@ -67,6 +71,14 @@ TIKTOK_BROWSE_COL_LABELS: dict[str, str] = {
     "recipient": "Destinat.",
     "buyer_email": "Email",
     "order_id": "ID ordine",
+    "tiktok_payment_id": "ID pag. TT",
+    "payment_id": "ID pag. TT",
+    "recon_payment_initiation_date": "Emesso",
+    "payment_initiation_date": "Emesso",
+    "recon_payment_date": "Data pag.",
+    "payment_completion_date": "Data pag.",
+    "recon_payment_amount": "Importo pag.",
+    "payment_amount": "Importo pag.",
 }
 
 RECON_BROWSE_COL_LABELS: dict[str, str] = {

@@ -4,8 +4,10 @@
 <div class="card">
   <h1>Etichette di spedizione</h1>
   <p class="muted">
-    Flusso: prepara → valida → crea su GLS → invia tracking a Shopify.
+    Flusso: prepara → valida → crea su GLS (Hub/MU162) → invia tracking a Shopify.
+    Le etichette «Nuova spedizione» sul portale GLS sono un sistema separato e non passano da qui.
     A fine giornata: <strong>Chiudi giornata GLS</strong>.
+    <a href="/shipping/monitor" class="bank-link-soft">Monitor tracking →</a>
   </p>
   {% if flash_ok %}<p class="ok">{{ flash_ok }}</p>{% endif %}
   {% if flash_err %}<p class="err">{{ flash_err }}</p>{% endif %}
@@ -14,7 +16,8 @@
   <div class="gls-action-box" style="margin-top:0.75rem;">
     <h2 style="margin:0 0 0.5rem; font-size:1.05rem;">Su GLS (webservice) — in attesa di chiusura</h2>
     <p class="muted" style="margin:0 0 0.75rem;">
-      Su Web Labeling: menu <strong>Gestione spedizioni Integrated</strong> (non «Nuova spedizione»).
+      Elenco spedizioni create da <strong>Hub / MU162</strong> (AddParcel).
+      Su Web Labeling compaiono in <strong>Gestione spedizioni Integrated</strong> — solo consultazione e chiusura giornata, non si creano nuove spedizioni da lì.
       Stato <strong>in attesa di chiusura</strong> — chiudi con il pulsante sotto o da portale.
     </p>
     <div style="overflow-x:auto;">

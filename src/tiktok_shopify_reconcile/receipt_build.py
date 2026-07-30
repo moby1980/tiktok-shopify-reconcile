@@ -65,6 +65,7 @@ class ReceiptText:
     meta_date: str
     meta_paid_with: str
     meta_order: str
+    meta_regiva_ref: str
     party_from: str
     party_billed_to: str
     issuer_email_label: str
@@ -99,6 +100,7 @@ RECEIPT_TEXT_IT = ReceiptText(
     meta_date="Data :",
     meta_paid_with="Pagato con :",
     meta_order="Ordine",
+    meta_regiva_ref="Rif. ricevuta :",
     party_from="Da:",
     party_billed_to="Ricevuta a:",
     issuer_email_label="Email",
@@ -133,6 +135,7 @@ RECEIPT_TEXT_EN = ReceiptText(
     meta_date="Date:",
     meta_paid_with="Paid with:",
     meta_order="Order",
+    meta_regiva_ref="Receipt ref. :",
     party_from="From:",
     party_billed_to="Billed to:",
     issuer_email_label="Email",
@@ -244,9 +247,19 @@ def is_switzerland(country: object) -> bool:
     return country_iso2(country) == "CH"
 
 
-def receipt_text(lang: str, *, country: object = None) -> ReceiptText:
+def receipt_text(
+    lang: str,
+    *,
+    country: object = None,
+    document_kind: str = "receipt",
+) -> ReceiptText:
     base = RECEIPT_TEXT_EN if str(lang).strip().lower() == "en" else RECEIPT_TEXT_IT
-    if is_switzerland(country):
+    if document_kind == "invoice":
+        if str(lang).strip().lower() == "en":
+            base = replace(base, meta_receipt="Invoice:", party_billed_to="Invoice to:")
+        else:
+            base = replace(base, meta_receipt="Fattura :", party_billed_to="Fattura a:")
+    elif is_switzerland(country):
         return replace(base, meta_receipt="Invoice:")
     return base
 
@@ -305,6 +318,33 @@ def format_customer_block(
     return lines
 
 
+def format_invoice_customer_block(
+    *,
+    company_name: str,
+    street: str,
+    city: str,
+    cap: str,
+    province: str | None = None,
+) -> list[str]:
+    """Righe per blocco «Fattura a» (CAP città provincia, es. 00143 Roma RM)."""
+    lines: list[str] = []
+    name = (company_name or "").strip()
+    if name:
+        lines.append(name)
+    addr = (street or "").strip()
+    if addr:
+        lines.append(addr)
+    zip_c = (cap or "").strip()
+    city_s = (city or "").strip()
+    prov = (province or "").strip()
+    locality = " ".join(p for p in (zip_c, city_s, prov) if p)
+    if locality:
+        lines.append(locality)
+    if not lines:
+        lines.append("—")
+    return lines
+
+
 @dataclass
 class ReceiptDocument:
     shopify_order_id: int
@@ -323,6 +363,11 @@ class ReceiptDocument:
     lang: str = "it"
     billing_country: str | None = None
     show_vat: bool = True
+    document_kind: str = "receipt"
+    customer_vat: str | None = None
+    customer_pec: str | None = None
+    customer_codice_univoco: str | None = None
+    document_number_display: str | None = None
     issuer: IssuerInfo = field(default_factory=lambda: DEFAULT_ISSUER)
 
 
@@ -714,3 +759,8 @@ def load_receipt_document(
 
 def uses_detailed_receipt_format(order_year: int) -> bool:
     return order_year >= RECEIPT_FORMAT_FROM_YEAR
+
+
+def format_invoice_regiva_reference(regiva_number: int, regiva_year: int) -> str:
+    """Riferimento ricevuta REGIVA su fattura (es. ``608/2026``)."""
+    return f"{regiva_number}/{regiva_year}"

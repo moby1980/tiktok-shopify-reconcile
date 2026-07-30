@@ -147,7 +147,8 @@ Utili ma spesso opzionali: `<Email>`, `<Cellulare1>`, `<NoteSpedizione>`, `<Rife
 
 - **ListSped** / **ListSpedPeriod** / **ListSpedByStato** — controllo spedizioni e stato CHIUSO vs IN ATTESA DI CHIUSURA.
   - Parametro **Stato** su `ListSpedByStato`: `0` = solo **in attesa di chiusura**, `1` = solo **chiuse** (doc su `weblabeling.gls-italy.com/IlsWebService.asmx`).
-  - Le spedizioni create con **AddParcel** (Hub/MU162) compaiono subito su **Web Labeling** nel menu **Gestione spedizioni Integrated** (non in «Nuova spedizione nazionale»). Stato tipico: **IN ATTESA DI CHIUSURA** finché non si esegue `CloseWorkDay` (pulsante **Chiudi giornata GLS** in Hub o chiusura sul portale).
+  - Le spedizioni create con **AddParcel** (Hub/MU162) compaiono su **Web Labeling** in **Gestione spedizioni Integrated** — elenco di sola consultazione/chiusura, **non** è il form di creazione. Stato tipico: **IN ATTESA DI CHIUSURA** finché non si esegue `CloseWorkDay`.
+  - Le spedizioni create a mano dal portale (**Nuova spedizione nazionale/internazionale**) sono un **sistema separato** da Hub/MU162: non compaiono in Integrated né nel monitor Hub e non sono integrabili via `ListSped`.
 - **DeleteSped** — annullo prima della chiusura.
 - **PickUpRequest** — ritiro a domicilio.
 - **AddOrderS2S** / **DeleteOrderS2S** — Shop-to-shop (v29+).

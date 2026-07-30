@@ -7,7 +7,9 @@
     Una ricevuta PDF per ordine Shopify, layout come il modello allegato (NIXXIS, tabella righe con IVA 22%,
     sconto/spedizione, totali). Ordini dal <strong>{{ receipt_format_from_year }}</strong> in su: formato dettagliato;
     precedenti: PDF semplificato. File in <code>data/ricevute/&lt;anno&gt;/REGIVA-&lt;n&gt;-&lt;ordine&gt;.pdf</code>.
-    Il progressivo <strong>n</strong> segue la <strong>data ordine</strong> nell'anno (il primo ordine di gennaio = 1).
+    Il progressivo <strong>n</strong> segue la <strong>sequenza contabile annuale</strong>
+    (<code>regiva_sequence</code>): dopo l'ultima ricevuta emessa (es. 398) il successivo è 399.
+    Non usare i numeri <em>reg PN</em> degli estratti conto (colonna <code>reg_iva</code> sugli ordini).
   </p>
   {% if flash_ok %}
   <p class="ok">{{ flash_ok }}</p>
@@ -20,7 +22,8 @@
     Anno {{ stats.regiva_year }}:
     {% if stats.orders_in_year is not none %}<strong>{{ stats.orders_in_year }}</strong> ordini con data nell'anno{% endif %}
     {% if stats.receipts_in_year is not none %} · <strong>{{ stats.receipts_in_year }}</strong> ricevute generate{% endif %}
-    {% if stats.regiva_last_number is not none %} · ultimo progressivo <strong>{{ stats.regiva_last_number }}</strong>{% endif %}.
+    {% if stats.regiva_last_number is not none %} · ultimo progressivo emesso <strong>{{ stats.regiva_last_number }}</strong>{% endif %}
+    {% if stats.regiva_next_number is not none %} · prossimo in sequenza <strong>{{ stats.regiva_next_number }}</strong>{% endif %}.
   </p>
   {% endif %}
 
@@ -152,8 +155,8 @@
           <td>
             {% if row.receipt_id %}
             {{ row.regiva_number }}/{{ row.regiva_year }}
-            {% elif row.expected_regiva_number %}
-            <span class="muted" title="Previsto per data ordine">{{ row.expected_regiva_number }}</span>
+            {% elif row.next_regiva_number %}
+            <span class="muted" title="Prossimo progressivo sequenza contabile (non reg PN estratto)">→ {{ row.next_regiva_number }}+</span>
             {% else %}
             <span class="muted">—</span>
             {% endif %}

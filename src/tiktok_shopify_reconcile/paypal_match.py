@@ -64,6 +64,42 @@ def _amount_matches(
     return False
 
 
+def _select_orders_for_paypal_credit(
+    orders: list[dict[str, object]],
+    paypal_credit: float,
+    *,
+    amount_tolerance: float,
+    max_commission_gap: float | None,
+) -> list[int]:
+    """
+    Sceglie gli ordini compatibili con un credit PayPal.
+
+    Se c'è un match esatto (entro tolleranza), restituisce solo quelli;
+    altrimenti quelli con differenza plausibile da commissione PayPal.
+    """
+    exact: list[int] = []
+    commission: list[int] = []
+    for o in orders:
+        try:
+            amt = float(o["amount"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        oid = int(o["shopify_order_id"])
+        diff = amt - paypal_credit
+        if abs(diff) <= amount_tolerance:
+            exact.append(oid)
+        elif _amount_matches(
+            amt,
+            paypal_credit,
+            amount_tolerance=amount_tolerance,
+            max_commission_gap=max_commission_gap,
+        ):
+            commission.append(oid)
+    if exact:
+        return exact
+    return commission
+
+
 def _is_auto_generated_reconcile_ref(ref: object) -> bool:
     s = str(ref).strip() if ref is not None else ""
     if not s:

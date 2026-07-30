@@ -43,12 +43,31 @@
     gap: 0.35rem;
     align-items: flex-start;
   }
+  .pn-notes-table tr.pn-note-redflag td { background: #fef2f2; }
+  .pn-notes-table tr.pn-note-redflag td:first-child { border-left: 3px solid #dc2626; }
+  .pn-redflag-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.8rem;
+    color: #b91c1c;
+  }
+  .pn-redflag-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.85rem;
+    color: #b91c1c;
+    white-space: nowrap;
+  }
 </style>
 <div class="card">
   <h1>Note PN</h1>
   <p class="muted">
-    Prime note da registrare in contabilità. Modifica le righe e clicca <strong>Salva modifiche</strong>.
+    Prime note da registrare in contabilità. Modifica le righe e clicca <strong>Salva modifiche</strong>,
+    oppure spunta <strong>Risolta</strong> per salvare e aggiornare l’elenco.
     <strong>Estratto</strong>: Banca, Carta o PayPal (dove cercare il movimento).
+    <strong>Reg PN</strong>: progressivo automatico per anno (riparte da 1), sempre modificabile.
   </p>
 
   <div class="bank-toolbar" style="display:flex; flex-direction:column; gap:0.75rem; align-items:flex-start;">
@@ -71,6 +90,7 @@
         <a href="{{ pn_reset_url }}" class="bank-link-soft" title="Anno intero">Anno intero</a>
       </form>
       <button type="submit" form="pn-notes-bulk-form" class="bank-btn-soft">Salva modifiche</button>
+      <button type="button" id="pn-print-open" class="bank-btn-soft" title="Esporta la lista in Excel">📊 Esporta Excel</button>
     </div>
 
     <form method="post" action="/note-pn/create" enctype="multipart/form-data" class="bank-toolbar" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0; padding:0.65rem; border:1px solid #e5e7eb; border-radius:8px; background:#fafafa;">
@@ -86,12 +106,15 @@
         <option value="{{ code }}">{{ label }}</option>
         {% endfor %}
       </select>
-      <label for="new_reg_pn">Reg PN</label>
-      <input id="new_reg_pn" type="text" name="reg_pn" class="bank-input-light" style="width:7rem;" autocomplete="off" />
+      <label for="new_reg_pn" title="Se vuoto: progressivo automatico dell'anno della data; altrimenti il valore che digiti">Reg PN</label>
+      <input id="new_reg_pn" type="text" name="reg_pn" class="bank-input-light" style="width:7rem;" autocomplete="off" placeholder="auto → {{ next_reg_pn }}" title="Lascia vuoto per assegnare {{ next_reg_pn }} (anno corrente filtro), oppure digita un altro valore" />
       <label for="new_notes">Note</label>
       <textarea id="new_notes" name="notes" rows="2" class="bank-input-light pn-notes-new-notes" placeholder="Descrizione (F24, cedolino, …)"></textarea>
       <label for="new_file">File</label>
       <input id="new_file" type="file" name="attachment" accept=".pdf,.PDF,image/*" />
+      <label class="pn-redflag-check" title="Azione da fare per l'anno successivo">
+        <input type="checkbox" name="next_year_flag" value="1" /> 🚩 Anno prossimo
+      </label>
       <button type="submit" class="bank-btn-soft">Aggiungi</button>
     </form>
   </div>
@@ -124,6 +147,7 @@
         <thead>
           <tr>
             <th style="width:40px;" title="Risolto">✓</th>
+            <th style="width:40px;" title="Azione da fare per l'anno successivo">🚩</th>
             <th style="width:44px;"></th>
             <th>Data</th>
             <th>Importo €</th>
@@ -135,9 +159,12 @@
         </thead>
         <tbody>
         {% for row in rows %}
-          <tr{% if row.resolved %} class="muted" style="opacity:0.85;"{% endif %}>
+          <tr class="{% if row.next_year_flag %}pn-note-redflag {% endif %}{% if row.resolved %}muted{% endif %}"{% if row.resolved %} style="opacity:0.85;"{% endif %}>
             <td style="text-align:center;">
-              <input type="checkbox" name="resolved_{{ row.id }}" value="1" {% if row.resolved %}checked{% endif %} title="Risolta" />
+              <input type="checkbox" name="resolved_{{ row.id }}" value="1" class="js-pn-resolved-toggle" {% if row.resolved %}checked{% endif %} title="Risolta" />
+            </td>
+            <td style="text-align:center;">
+              <input type="checkbox" name="next_year_flag_{{ row.id }}" value="1" {% if row.next_year_flag %}checked{% endif %} title="Azione da fare per l'anno successivo" />
             </td>
             <td>
               <div class="pn-notes-actions">
@@ -177,11 +204,59 @@
           </tr>
         {% endfor %}
         {% if not rows %}
-          <tr><td colspan="8" class="muted">Nessuna nota nel filtro corrente.</td></tr>
+          <tr><td colspan="9" class="muted">Nessuna nota nel filtro corrente.</td></tr>
         {% endif %}
         </tbody>
       </table>
     </div>
   </form>
 </div>
+
+<dialog id="pn-print-modal" class="reg-search-modal" aria-labelledby="pn-print-title">
+  <div class="reg-search-shell">
+    <button type="button" id="pn-print-close" class="icon-action-btn reg-search-close" aria-label="Chiudi">&times;</button>
+    <h2 id="pn-print-title" class="reg-search-title">Esporta lista Note PN</h2>
+    <p class="muted">Quali note includere nel file Excel? Vengono usati i filtri attuali (periodo, stato, ricerca).</p>
+    <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.85rem;">
+      <button type="button" class="bank-btn-soft" data-print-scope="all">Tutte</button>
+      <button type="button" class="bank-btn-soft" data-print-scope="flagged" style="color:#b91c1c; border-color:#fca5a5; background:#fef2f2;">🚩 Solo flag rosso</button>
+    </div>
+  </div>
+</dialog>
+<script>
+  (function () {
+    var openBtn = document.getElementById("pn-print-open");
+    var modal = document.getElementById("pn-print-modal");
+    var closeBtn = document.getElementById("pn-print-close");
+    if (!openBtn || !modal) return;
+    var cfg = {
+      from_date: {{ from_date | tojson }},
+      to_date: {{ to_date | tojson }},
+      status: {{ status_filter | tojson }},
+      q: {{ q | tojson }}
+    };
+    function closeModal() { if (modal.open) modal.close(); }
+    openBtn.addEventListener("click", function () { if (!modal.open) modal.showModal(); });
+    if (closeBtn) closeBtn.addEventListener("click", closeModal);
+    modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(); });
+    modal.addEventListener("cancel", function (e) { e.preventDefault(); closeModal(); });
+    modal.querySelectorAll("[data-print-scope]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var params = new URLSearchParams();
+        params.set("apply_filter", "1");
+        params.set("scope", btn.getAttribute("data-print-scope"));
+        if (cfg.from_date) params.set("from_date", cfg.from_date);
+        if (cfg.to_date) params.set("to_date", cfg.to_date);
+        if (cfg.status) params.set("status", cfg.status);
+        if (cfg.q) params.set("q", cfg.q);
+        var a = document.createElement("a");
+        a.href = "/note-pn/export?" + params.toString();
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        closeModal();
+      });
+    });
+  })();
+</script>
 {% endblock %}

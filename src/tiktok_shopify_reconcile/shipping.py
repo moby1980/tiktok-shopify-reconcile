@@ -508,6 +508,11 @@ def delete_shipping(
             notes.append(f"PDF non rimosso: {e}")
 
     conn.execute("DELETE FROM shipping WHERE id = ?", (shipping_id,))
+    from tiktok_shopify_reconcile.gls_monitor import remove_monitor_for_deleted_shipping
+
+    remove_monitor_for_deleted_shipping(
+        conn, shipping_id=shipping_id, tracking_number=tracking
+    )
     label = row.get("order_name") or shipping_id
     base = f"Spedizione {label} eliminata dall'Hub."
     if notes:

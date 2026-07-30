@@ -1,0 +1,12 @@
+{# Badge di stato riusabili (corrispettivi, banca, note PN, …).
+   kind: senza_incasso | bonifico_da_riconciliare | bonifico_nessun_ordine |
+         payout_da_riconciliare | nota_pn | pn_giustificato
+#}
+{% macro status_badge(kind, label, href='', title='') -%}
+{%- set tip = title if title else label -%}
+{%- if href -%}
+<a href="{{ href }}" class="status-badge status-badge--{{ kind }}" title="{{ tip }}">{{ label }}</a>
+{%- else -%}
+<span class="status-badge status-badge--{{ kind }}" title="{{ tip }}">{{ label }}</span>
+{%- endif -%}
+{%- endmacro %}

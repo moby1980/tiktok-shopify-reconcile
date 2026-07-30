@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from tiktok_shopify_reconcile.order_receipt_match import bank_credit_matches_order_totals
 from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema, rebuild_reconciliation_detail_view
 
 
@@ -29,9 +30,13 @@ class BankMatchSummary:
     skipped_tt_hit_no_shopify_order: int = 0
     matched_tt_payment_only: int = 0
     matched_shopify_payout: int = 0
+    matched_paypal_payout: int = 0
+    matched_google_yt_pn: int = 0
     shopify_payments_total: int = 0
     shopify_payments_date_amount: int = 0
     skipped_no_shopify_payout_same_day_amount: int = 0
+    skipped_tt_amount_order_mismatch: int = 0
+    skipped_amount_order_mismatch: int = 0
 
 
 def _iso_date(val: object) -> str | None:
@@ -100,10 +105,55 @@ def _is_auto_generated_reconcile_ref(ref: object) -> bool:
         return True
     if s.startswith("KL:"):
         return True
+    if s.startswith("PP:"):
+        return True
+    if s.startswith("BK:"):
+        return True
+    if s.startswith("YT:"):
+        return True
     parts = [p.strip() for p in s.split("|") if p.strip()]
     if not parts:
         return True
     return all(p.startswith("SH:") and p[3:].isdigit() for p in parts)
+
+
+def clear_shopify_match_from_outgoing_bank_rows(conn: sqlite3.Connection) -> int:
+    """
+    Rimuove abbinamenti Shopify/TikTok da addebiti banca (prelievi ATM, pagamenti, …).
+    ``reconcile_ref`` viene azzerato solo se generato automaticamente (SH:/SP:/TT:/KL:).
+    """
+    rows = conn.execute(
+        """
+        SELECT id, reconcile_ref
+        FROM bank_transactions
+        WHERE debit IS NOT NULL AND debit > 0
+          AND (credit IS NULL OR credit <= 0)
+          AND (
+            TRIM(COALESCE(shopify_order_labels, '')) <> ''
+            OR TRIM(COALESCE(order_label, '')) <> ''
+            OR TRIM(COALESCE(reconcile_ref, '')) <> ''
+            OR TRIM(COALESCE(shopify_payout_ids, '')) <> ''
+            OR TRIM(COALESCE(tiktok_payment_ids, '')) <> ''
+          )
+        """
+    ).fetchall()
+    cleared = 0
+    for bank_id, ref in rows:
+        conn.execute(
+            """
+            UPDATE bank_transactions
+            SET shopify_order_labels = NULL,
+                order_label = NULL,
+                shopify_payout_ids = NULL,
+                tiktok_payment_ids = NULL,
+                tiktok_fee_amount = NULL,
+                reconcile_ref = CASE WHEN ? THEN NULL ELSE reconcile_ref END
+            WHERE id = ?
+            """,
+            (1 if _is_auto_generated_reconcile_ref(ref) else 0, int(bank_id)),
+        )
+        cleared += 1
+    return cleared
 
 
 def _load_payment_order_links(
@@ -177,6 +227,118 @@ def parse_shopify_payout_ids(
         if pid and pid not in seen:
             seen.add(pid)
             out.append(pid)
+    return out
+
+
+def shopify_order_ids_from_reconcile_ref(ref: object) -> list[int]:
+    """ID ordine da segmenti ``SH:<id>`` in ``reconcile_ref``."""
+    out: list[int] = []
+    seen: set[int] = set()
+    for part in str(ref or "").split("|"):
+        p = part.strip()
+        if len(p) < 4 or p[:3].upper() != "SH:":
+            continue
+        tail = p[3:].strip()
+        if not tail.isdigit():
+            continue
+        oid = int(tail)
+        if oid not in seen:
+            seen.add(oid)
+            out.append(oid)
+    return out
+
+
+def _shopify_order_ids_from_label_text(
+    conn: sqlite3.Connection, labels: object
+) -> list[int]:
+    """Risolve etichette (``#2097``, ``VS-1132``) → ``shopify_order_id``."""
+    names = [
+        p.strip()
+        for p in str(labels or "").replace(",", "|").split("|")
+        if p.strip()
+    ]
+    if not names:
+        return []
+    out: list[int] = []
+    seen: set[int] = set()
+    for name in names:
+        row = conn.execute(
+            """
+            SELECT shopify_order_id
+            FROM shopify_orders
+            WHERE TRIM(COALESCE(order_label, '')) = ?
+               OR TRIM(COALESCE(order_name, '')) = ?
+            ORDER BY shopify_order_id DESC
+            LIMIT 1
+            """,
+            (name, name),
+        ).fetchone()
+        if not row:
+            continue
+        try:
+            oid = int(str(row[0]).strip())
+        except (TypeError, ValueError):
+            continue
+        if oid not in seen:
+            seen.add(oid)
+            out.append(oid)
+    return out
+
+
+def shopify_order_ids_assigned_on_bank(
+    conn: sqlite3.Connection,
+    *,
+    exclude_bank_id: int | None = None,
+) -> set[int]:
+    """Ordini Shopify già collegati a una riga banca (``SH:`` e/o etichette ordine).
+
+    Usato per non suggerire/riassegnare un ordine già preso da un altro movimento.
+    """
+    ensure_extended_schema(conn)
+    rows = conn.execute(
+        """
+        SELECT id, reconcile_ref, shopify_order_labels, order_label
+        FROM bank_transactions
+        WHERE TRIM(COALESCE(reconcile_ref, '')) LIKE '%SH:%'
+           OR TRIM(COALESCE(shopify_order_labels, '')) <> ''
+           OR TRIM(COALESCE(order_label, '')) <> ''
+        """
+    ).fetchall()
+    assigned: set[int] = set()
+    for bank_id, ref, labels, order_label in rows:
+        if exclude_bank_id is not None and int(bank_id) == int(exclude_bank_id):
+            continue
+        for oid in shopify_order_ids_from_reconcile_ref(ref):
+            assigned.add(oid)
+        for oid in _shopify_order_ids_from_label_text(conn, labels):
+            assigned.add(oid)
+        for oid in _shopify_order_ids_from_label_text(conn, order_label):
+            assigned.add(oid)
+    return assigned
+
+
+def filter_unassigned_shopify_order_ids(
+    conn: sqlite3.Connection,
+    order_ids: list[int],
+    *,
+    exclude_bank_id: int | None = None,
+    assigned_order_ids: set[int] | None = None,
+) -> list[int]:
+    """Toglie gli id già assegnati su altre righe banca (ordine stabile)."""
+    if not order_ids:
+        return []
+    taken = (
+        assigned_order_ids
+        if assigned_order_ids is not None
+        else shopify_order_ids_assigned_on_bank(conn, exclude_bank_id=exclude_bank_id)
+    )
+    out: list[int] = []
+    seen: set[int] = set()
+    for oid in order_ids:
+        if oid in taken or oid in seen:
+            continue
+        seen.add(oid)
+        out.append(oid)
     return out
 
 
@@ -571,9 +733,12 @@ def run_bank_payment_match(
         matched = ambiguous = 0
         matched_tt_only = 0
         matched_shopify = 0
+        matched_paypal = 0
+        matched_google = 0
         skipped_invalid_bank_row = 0
         skipped_no_tt_same_day_amount = 0
         skipped_no_sp_same_day_amount = 0
+        skipped_tt_amount_order_mismatch = 0
 
         bank_credit_days: set[str] = set()
         for brow in bank_rows:
@@ -696,6 +861,9 @@ def run_bank_payment_match(
                     if sid not in seen_sid:
                         seen_sid.add(sid)
                         shopify_ids.append(sid)
+            shopify_ids = filter_unassigned_shopify_order_ids(
+                conn, shopify_ids, exclude_bank_id=bank_id
+            )
             shopify_labels_text = _shopify_order_labels_text(conn, shopify_ids)
 
             if not shopify_ids:
@@ -729,6 +897,57 @@ def run_bank_payment_match(
                 n_distinct_pid = len({ps for *_, p in hit_rows if (ps := _pay_pid_str(p))})
                 if len(tiktok_ids) > 1 or len(hit_rows) > 1 or n_distinct_pid > 1:
                     ambiguous += 1
+                continue
+
+            order_totals: list[float] = []
+            for sid in shopify_ids:
+                tr = conn.execute(
+                    "SELECT total_sales FROM shopify_orders WHERE shopify_order_id = ?",
+                    (sid,),
+                ).fetchone()
+                if tr is not None and tr[0] is not None:
+                    try:
+                        order_totals.append(float(tr[0]))
+                    except (TypeError, ValueError):
+                        pass
+            amount_ok, _amount_reason = bank_credit_matches_order_totals(
+                credit,
+                order_totals,
+                amount_tolerance=amount_tolerance,
+                max_commission_gap=max_commission_gap,
+            )
+            if not amount_ok:
+                ref_tt = _reconcile_ref_tiktok_payment_only(hit_rows, booking_iso=biso)
+                existing_ref = conn.execute(
+                    "SELECT COALESCE(reconcile_ref, '') FROM bank_transactions WHERE id = ?",
+                    (bank_id,),
+                ).fetchone()[0]
+                if _is_auto_generated_reconcile_ref(existing_ref):
+                    conn.execute(
+                        """
+                        UPDATE bank_transactions
+                        SET reconcile_ref = ?, tiktok_fee_amount = ?, tiktok_payment_ids = ?,
+                            shopify_order_labels = NULL, order_label = NULL,
+                            shopify_payout_ids = NULL
+                        WHERE id = ?
+                        """,
+                        (ref_tt, bank_fee_amount, bank_payment_ids, bank_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE bank_transactions
+                        SET tiktok_fee_amount = ?, tiktok_payment_ids = ?,
+                            shopify_order_labels = NULL, order_label = NULL,
+                            shopify_payout_ids = NULL
+                        WHERE id = ?
+                        """,
+                        (bank_fee_amount, bank_payment_ids, bank_id),
+                    )
+                matched += 1
+                matched_tt_only += 1
+                skipped_tt_amount_order_mismatch += 1
+                ambiguous += 1
                 continue
 
             matched += 1
@@ -880,6 +1099,27 @@ def run_bank_payment_match(
 
         _backfill_shopify_labels_for_payout_matches(conn)
         _dedupe_shopify_payout_assignments(conn)
+        clear_shopify_match_from_outgoing_bank_rows(conn)
+
+        # Bonifici banca da PayPal ↔ trasferimenti PayPal verso banca
+        # (stesso importo al centesimo, stessa data / +pochi giorni).
+        from tiktok_shopify_reconcile.paypal_bank_match import run_paypal_bank_match
+
+        pp_bank = run_paypal_bank_match(
+            conn,
+            amount_tolerance=amount_tolerance,
+        )
+        matched_paypal = pp_bank.matched
+        matched += matched_paypal
+        ambiguous += pp_bank.ambiguous
+
+        # Accrediti Google Ireland (YouTube ads) → note PN + Reg PN.
+        from tiktok_shopify_reconcile.google_bank_pn import run_google_bank_pn_notes
+
+        goog = run_google_bank_pn_notes(conn)
+        matched_google = goog.pn_notes_created
+        matched += matched_google
+
         from tiktok_shopify_reconcile.receipt_archive_import import (
             backfill_bank_regiva_from_index,
         )
@@ -909,7 +1149,10 @@ def run_bank_payment_match(
         skipped_tt_hit_no_shopify_order=0,
         matched_tt_payment_only=matched_tt_only,
         matched_shopify_payout=matched_shopify,
+        matched_paypal_payout=matched_paypal,
+        matched_google_yt_pn=matched_google,
         shopify_payments_total=shopify_pay_total,
         shopify_payments_date_amount=shopify_pay_date_amount,
         skipped_no_shopify_payout_same_day_amount=skipped_no_sp_same_day_amount,
+        skipped_tt_amount_order_mismatch=skipped_tt_amount_order_mismatch,
     )

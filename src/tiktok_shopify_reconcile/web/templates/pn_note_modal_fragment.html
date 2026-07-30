@@ -19,7 +19,35 @@
     <a href="/note-pn/attachment/{{ note.id }}" target="_blank" rel="noopener">{{ note.attachment_original_name or "Allegato" }}</a>
   </p>
   {% endif %}
-  <p class="pn-note-modal-footer">
-    <a href="/note-pn/{{ note.id }}" target="_blank" rel="noopener" class="bank-link-soft">Modifica completa →</a>
-  </p>
+
+  <div class="pn-note-modal-footer" style="display:flex; gap:0.75rem; flex-wrap:wrap; align-items:center; margin-top:0.75rem;">
+    <a href="/note-pn/{{ note.id }}" target="_blank" rel="noopener" class="bank-link-soft">Modifica</a>
+    <form
+      method="post"
+      action="/note-pn/{{ note.id }}/delete"
+      style="margin:0; display:inline;"
+      onsubmit="return confirm('Eliminare questa nota PN? Verrà cancellata anche da Note PN e scollegata dagli estratti.');"
+    >
+      <input type="hidden" name="next_url" value="{{ next_url }}" />
+      <button type="submit" class="bank-link-soft" style="color:#dc2626;">Elimina nota</button>
+    </form>
+  </div>
+
+  <form
+    method="post"
+    action="/note-pn/{{ note.id }}/set-resolved"
+    style="margin:0.75rem 0 0; padding:0.65rem; border:1px solid #e5e7eb; border-radius:8px; background:#fafafa;"
+  >
+    <input type="hidden" name="next_url" value="{{ next_url }}" />
+    <label style="display:flex; align-items:center; gap:0.4rem; font-size:0.9rem; cursor:pointer;">
+      <input type="checkbox" name="resolved" value="1" {% if note.resolved %}checked{% endif %} onchange="this.form.requestSubmit()" />
+      <strong>Risolta</strong>
+      <span class="muted" style="font-weight:400;">
+        — per i corrispettivi: chiude il caso (esce dai senza incasso, resta come storico giustificato)
+      </span>
+    </label>
+    <noscript>
+      <button type="submit" class="bank-btn-soft" style="margin-top:0.5rem;">Salva stato</button>
+    </noscript>
+  </form>
 </div>

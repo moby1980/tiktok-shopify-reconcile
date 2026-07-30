@@ -2,8 +2,11 @@ import sqlite3
 import unittest
 
 from tiktok_shopify_reconcile.bank_bonifico_suggest import (
+    bonifico_suggestion_detail,
     extract_bonifico_payer_name,
     format_bonifico_order_suggestion,
+    is_owner_payer,
+    is_platform_incoming_bonifico,
     is_private_incoming_bonifico,
     names_compliant_with_bonifico,
     regiva_suggest_for_bonifico_candidates,
@@ -32,6 +35,39 @@ class TestBonificoParse(unittest.TestCase):
         )
         self.assertFalse(is_private_incoming_bonifico("PAGAMENTO SHOPIFY"))
 
+    def test_platform_incoming_bonifico_detection(self):
+        self.assertTrue(
+            is_platform_incoming_bonifico(
+                "BONIFICO DALL'ESTERO PAYPAL EUROPE S.A.R.L. ET CIE S.C.A DA PPL"
+            )
+        )
+        self.assertTrue(
+            is_platform_incoming_bonifico("BONIFICO DALL'ESTERO STRIPE DA CITINL2X URI")
+        )
+        self.assertTrue(
+            is_platform_incoming_bonifico(
+                "BONIFICO DALL'ESTERO GOOGLE IRELAND LIMITED DA CIT"
+            )
+        )
+        # Bonifico cliente privato: NON è un payout piattaforma.
+        self.assertFalse(
+            is_platform_incoming_bonifico(
+                "BONIFICO DALL'ESTERO BIAGIO NARZISI DA HELADEF1DAS URI"
+            )
+        )
+
+    def test_foreign_private_bonifico_is_recognized(self):
+        # Cliente che paga da banca estera: bonifico privato valido.
+        self.assertTrue(
+            is_private_incoming_bonifico(
+                "BONIFICO DALL'ESTERO BIAGIO NARZISI DA HELADEF1DAS URI"
+            )
+        )
+        # Piattaforma estera (Stripe): NON privato.
+        self.assertFalse(
+            is_private_incoming_bonifico("BONIFICO DALL'ESTERO STRIPE DA CITINL2X URI")
+        )
+
     def test_extract_payer_name(self):
         self.assertEqual(
             extract_bonifico_payer_name("BONIFICO DA CLAUDIA CUZZI DA BPPIITRRXXX URI"),
@@ -40,6 +76,36 @@ class TestBonificoParse(unittest.TestCase):
         self.assertEqual(
             extract_bonifico_payer_name("BONIFICODAORLANDOMARIA DABCITITMMXXX URI"),
             "ORLANDOMARIA",
+        )
+
+    def test_extract_payer_name_short_bank_code(self):
+        # Codice banca corto (es. BPM) dopo il secondo "DA": va comunque estratto.
+        self.assertEqual(
+            extract_bonifico_payer_name("BONIFICO DA TARQUINIO VERONICA DA BPM"),
+            "TARQUINIO VERONICA",
+        )
+
+    def test_extract_payer_name_with_da_surname(self):
+        # Cognome che contiene "DA": il match greedy usa l'ultimo " DA " come separatore.
+        self.assertEqual(
+            extract_bonifico_payer_name("BONIFICO DA MARIA DA SILVA DA BPPIITRRXXX URI"),
+            "MARIA DA SILVA",
+        )
+
+    def test_extract_payer_name_foreign_transfer(self):
+        # Bonifico estero: «BONIFICO DALL'ESTERO <ordinante> DA <BIC> URI».
+        # Il BIC HELADEF1DAS contiene "DAS" (DA+S) e non deve confondere il parser.
+        self.assertEqual(
+            extract_bonifico_payer_name(
+                "BONIFICO DALL'ESTERO BIAGIO NARZISI DA HELADEF1DAS URI"
+            ),
+            "BIAGIO NARZISI",
+        )
+        self.assertEqual(
+            extract_bonifico_payer_name(
+                "BONIFICO DALL'ESTERO CINDY NARZISI DA HELADEF1DAS URI"
+            ),
+            "CINDY NARZISI",
         )
 
     def test_name_compliance(self):
@@ -55,6 +121,22 @@ class TestBonificoParse(unittest.TestCase):
         self.assertFalse(
             names_compliant_with_bonifico("CLAUDIA CUZZI", "Mario Rossi")
         )
+
+    def test_name_compliance_strong_shared_surname(self):
+        # Un familiare paga: solo il cognome (token forte) combacia.
+        self.assertTrue(
+            names_compliant_with_bonifico("BIAGIO NARZISI", "Cindy Narzisi")
+        )
+        # Nessun token in comune: nessun match.
+        self.assertFalse(
+            names_compliant_with_bonifico("BIAGIO NARZISI", "Mario Rossi")
+        )
+
+    def test_owner_payer_detection(self):
+        self.assertTrue(is_owner_payer("BIANCHI ENRICO"))
+        self.assertTrue(is_owner_payer("ENRICO BIANCHI"))
+        self.assertFalse(is_owner_payer("CLAUDIA CUZZI"))
+        self.assertFalse(is_owner_payer("ENRICO"))
 
 
 class TestBonificoSuggestIntegration(unittest.TestCase):
@@ -169,6 +251,112 @@ class TestBonificoSuggestIntegration(unittest.TestCase):
         self.assertIsNone(regiva_suggest_for_bonifico_candidates(conn, hits))
         conn.close()
 
+    def test_suggest_matches_reversed_name_short_bank_code(self):
+        # Bonifico « DA TARQUINIO VERONICA DA BPM » deve trovare l'ordine
+        # intestato a « VERONICA TARQUINIO » (nome invertito, codice banca corto).
+        conn = sqlite3.connect(":memory:")
+        ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
+        conn.execute(
+            """
+            INSERT INTO shopify_orders (
+              shopify_order_id, order_name, order_label, customer_name, shipping_name,
+              total_sales, order_date, payment_method, imported_at
+            ) VALUES (8438863823184, '#2745', '#2745', 'VERONICA TARQUINIO',
+                      'VERONICA TARQUINIO', 31.8, '2026-06-28', 'Bank Deposit', 'x')
+            """
+        )
+        conn.commit()
+        hits = suggest_shopify_orders_for_bonifico(
+            conn,
+            credit=31.8,
+            booking_date="30/06/2026",
+            description="BONIFICO DA TARQUINIO VERONICA DA BPM",
+        )
+        conn.close()
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["order_label"], "#2745")
+
+    def test_owner_forwarded_matches_order_ignoring_name(self):
+        # Bonifico « DA BIANCHI ENRICO » (il titolare) = pagamento cliente girato:
+        # deve proporre l'ordine per importo + data anche se il nome cliente differisce.
+        conn = sqlite3.connect(":memory:")
+        ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
+        conn.execute(
+            """
+            INSERT INTO shopify_orders (
+              shopify_order_id, order_name, order_label, customer_name, shipping_name,
+              total_sales, order_date, payment_method, imported_at
+            ) VALUES (7125016674645, 'VS-1121', 'VS-1121', 'Laura Scarlatti',
+                      'Laura Scarlatti', 210.0, '2025-12-10', 'manual', 'x')
+            """
+        )
+        conn.commit()
+        hits = suggest_shopify_orders_for_bonifico(
+            conn,
+            credit=210.0,
+            booking_date="05/01/2026",
+            description="BONIFICO DA BIANCHI ENRICO DA PPAYITR1 URI",
+        )
+        conn.close()
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["order_label"], "VS-1121")
+        self.assertTrue(hits[0]["owner_forwarded"])
+        self.assertIn("girato dal titolare", bonifico_suggestion_detail(hits))
+
+    def test_foreign_bonifico_matches_shopify_payments_order(self):
+        # Bonifico estero da un familiare (Biagio) → ordine intestato a Cindy
+        # Narzisi pagato con shopify_payments: deve comunque essere suggerito.
+        conn = sqlite3.connect(":memory:")
+        ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
+        conn.execute(
+            """
+            INSERT INTO shopify_orders (
+              shopify_order_id, order_name, order_label, customer_name, shipping_name,
+              total_sales, order_date, payment_method, imported_at
+            ) VALUES (8355454288208, '#2562', '#2562', 'Cindy Narzisi', 'Cindy Narzisi',
+                      37.0, '2026-06-04', 'shopify_payments', 'x')
+            """
+        )
+        conn.commit()
+        hits = suggest_shopify_orders_for_bonifico(
+            conn,
+            credit=37.0,
+            booking_date="15/06/2026",
+            description="BONIFICO DALL'ESTERO BIAGIO NARZISI DA HELADEF1DAS URI",
+        )
+        conn.close()
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["order_label"], "#2562")
+
+    def test_suggest_matches_billing_name_when_shipping_differs(self):
+        # Cliente Claudia Carucci, spedizione a Claudio Scarponi (regalo):
+        # il match deve avvenire sul nome cliente, non solo sulla spedizione.
+        conn = sqlite3.connect(":memory:")
+        ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
+        conn.execute(
+            """
+            INSERT INTO shopify_orders (
+              shopify_order_id, order_name, order_label, customer_name, shipping_name,
+              total_sales, order_date, payment_method, imported_at
+            ) VALUES (1, '#2544', '#2544', 'Claudia Carucci', 'Claudio Scarponi',
+                      111.41, '2026-05-31', 'shopify_payments', 'x')
+            """
+        )
+        conn.commit()
+        hits = suggest_shopify_orders_for_bonifico(
+            conn,
+            credit=111.41,
+            booking_date="01/06/2026",
+            description="BONIFICO DA CARUCCI CLAUDIA DA PASCITMM URI",
+        )
+        conn.close()
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["order_label"], "#2544")
+
     def test_bonifico_does_not_match_other_claudia_order(self):
         conn = sqlite3.connect(":memory:")
         ensure_extended_schema(conn)
@@ -207,6 +395,230 @@ class TestBonificoSuggestIntegration(unittest.TestCase):
             "T151",
         )
         conn.close()
+
+
+class TestBonificoUnmatchedFlag(unittest.TestCase):
+    def _make_conn(self):
+        conn = sqlite3.connect(":memory:")
+        ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
+        return conn
+
+    def test_flag_set_for_unreconciled_private_bonifico(self):
+        from tiktok_shopify_reconcile.web.app import (
+            _enrich_bank_rows_bonifico_suggest,
+        )
+
+        conn = self._make_conn()
+        rows = [
+            {
+                "id": 1,
+                "credit": 39.9,
+                "description": "BONIFICO DA CLAUDIA CUZZI DA BPPIITRRXXX URI",
+                "booking_date": "2025-05-14",
+                "reg_iva": "",
+                "shopify_order_labels": "",
+                "reconcile_ref": "",
+            }
+        ]
+        _enrich_bank_rows_bonifico_suggest(conn, rows)
+        conn.close()
+        self.assertTrue(rows[0]["bonifico_unmatched"])
+
+    def test_flag_cleared_when_reg_pn_assigned(self):
+        from tiktok_shopify_reconcile.web.app import (
+            _enrich_bank_rows_bonifico_suggest,
+        )
+
+        conn = self._make_conn()
+        rows = [
+            {
+                "id": 1,
+                "credit": 39.9,
+                "description": "BONIFICO DA CLAUDIA CUZZI DA BPPIITRRXXX URI",
+                "booking_date": "2025-05-14",
+                "reg_iva": "B85",
+                "shopify_order_labels": "",
+                "reconcile_ref": "",
+            }
+        ]
+        _enrich_bank_rows_bonifico_suggest(conn, rows)
+        conn.close()
+        self.assertFalse(rows[0]["bonifico_unmatched"])
+
+    def test_no_candidate_flag_when_no_order_matches(self):
+        from tiktok_shopify_reconcile.web.app import (
+            _enrich_bank_rows_bonifico_suggest,
+        )
+
+        conn = self._make_conn()
+        # Nessun ordine in DB → nessun candidato: evidenza forte.
+        rows = [
+            {
+                "id": 1,
+                "credit": 120.0,
+                "description": "BONIFICO DA BIANCHI ENRICO DA PPAYITR1 URI",
+                "booking_date": "2026-05-08",
+                "reg_iva": "",
+                "shopify_order_labels": "",
+                "reconcile_ref": "",
+            }
+        ]
+        _enrich_bank_rows_bonifico_suggest(conn, rows)
+        conn.close()
+        self.assertTrue(rows[0]["bonifico_unmatched"])
+        self.assertTrue(rows[0]["bonifico_no_candidate"])
+
+    def test_no_candidate_flag_cleared_when_order_found(self):
+        from tiktok_shopify_reconcile.web.app import (
+            _enrich_bank_rows_bonifico_suggest,
+        )
+
+        conn = self._make_conn()
+        conn.execute(
+            """
+            INSERT INTO shopify_orders (
+              shopify_order_id, order_name, order_label, customer_name, shipping_name,
+              total_sales, order_date, payment_method, imported_at
+            ) VALUES (1, '#2097', '#2097', 'Claudia Cuzzi', 'Claudia Cuzzi',
+                      39.9, '2025-05-12', 'manual', 'x')
+            """
+        )
+        conn.commit()
+        rows = [
+            {
+                "id": 1,
+                "credit": 39.9,
+                "description": "BONIFICO DA CLAUDIA CUZZI DA BPPIITRRXXX URI",
+                "booking_date": "2025-05-14",
+                "reg_iva": "",
+                "shopify_order_labels": "",
+                "reconcile_ref": "",
+            }
+        ]
+        _enrich_bank_rows_bonifico_suggest(conn, rows)
+        conn.close()
+        self.assertTrue(rows[0]["bonifico_unmatched"])
+        self.assertFalse(rows[0]["bonifico_no_candidate"])
+        self.assertEqual(rows[0]["bonifico_order_suggested"], "#2097")
+
+    def test_flag_not_set_for_platform_transfer(self):
+        from tiktok_shopify_reconcile.web.app import (
+            _enrich_bank_rows_bonifico_suggest,
+        )
+
+        conn = self._make_conn()
+        rows = [
+            {
+                "id": 1,
+                "credit": 500.0,
+                "description": "BONIFICO DALL'ESTERO PAYPAL EUROPE S.A.R.L. DA PPL",
+                "booking_date": "2025-05-14",
+                "reg_iva": "",
+                "shopify_order_labels": "",
+                "reconcile_ref": "",
+            }
+        ]
+        _enrich_bank_rows_bonifico_suggest(conn, rows)
+        conn.close()
+        # Non è un bonifico privato, ma è un payout piattaforma non riconciliato.
+        self.assertFalse(rows[0]["bonifico_unmatched"])
+        self.assertTrue(rows[0]["platform_payout_unmatched"])
+
+    def test_platform_payout_flag_cleared_when_reconciled(self):
+        from tiktok_shopify_reconcile.web.app import (
+            _enrich_bank_rows_bonifico_suggest,
+        )
+
+        conn = self._make_conn()
+        rows = [
+            {
+                "id": 1,
+                "credit": 500.0,
+                "description": "BONIFICO DALL'ESTERO STRIPE DA CITINL2X URI",
+                "booking_date": "2026-01-21",
+                "reg_iva": "",
+                "shopify_order_labels": "",
+                "reconcile_ref": "SP:141140328784",
+            }
+        ]
+        _enrich_bank_rows_bonifico_suggest(conn, rows)
+        conn.close()
+        self.assertFalse(rows[0]["platform_payout_unmatched"])
+
+
+class TestBonificoSuggestSkipsAssigned(unittest.TestCase):
+    def test_suggest_excludes_order_already_on_other_bank(self):
+        conn = sqlite3.connect(":memory:")
+        ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
+        conn.execute(
+            """
+            INSERT INTO shopify_orders (
+              shopify_order_id, order_name, order_label, customer_name, shipping_name,
+              total_sales, order_date, payment_method, imported_at
+            ) VALUES (7016959148368, '#2097', '#2097', 'Claudia Cuzzi', 'Claudia Cuzzi',
+                      39.9, '2025-05-12', 'manual', 'x')
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO bank_transactions (
+              id, booking_date, value_date, description, credit, debit,
+              reconcile_ref, shopify_order_labels, imported_at, row_hash
+            ) VALUES (
+              10, '2025-05-14', '2025-05-14', 'BONIFICO DA ALTRO',
+              39.9, NULL, 'SH:7016959148368', '#2097', 'x', 'h10'
+            )
+            """
+        )
+        conn.commit()
+        hits = suggest_shopify_orders_for_bonifico(
+            conn,
+            credit=39.9,
+            booking_date="2025-05-14",
+            description="BONIFICO DA CLAUDIA CUZZI DA BPPIITRRXXX URI",
+            exclude_bank_id=99,
+        )
+        conn.close()
+        self.assertEqual(hits, [])
+
+    def test_suggest_keeps_order_on_same_bank_row(self):
+        conn = sqlite3.connect(":memory:")
+        ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
+        conn.execute(
+            """
+            INSERT INTO shopify_orders (
+              shopify_order_id, order_name, order_label, customer_name, shipping_name,
+              total_sales, order_date, payment_method, imported_at
+            ) VALUES (7016959148368, '#2097', '#2097', 'Claudia Cuzzi', 'Claudia Cuzzi',
+                      39.9, '2025-05-12', 'manual', 'x')
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO bank_transactions (
+              id, booking_date, value_date, description, credit, debit,
+              reconcile_ref, shopify_order_labels, imported_at, row_hash
+            ) VALUES (
+              10, '2025-05-14', '2025-05-14',
+              'BONIFICO DA CLAUDIA CUZZI DA BPPIITRRXXX URI',
+              39.9, NULL, 'SH:7016959148368', '#2097', 'x', 'h10'
+            )
+            """
+        )
+        conn.commit()
+        hits = suggest_shopify_orders_for_bonifico(
+            conn,
+            credit=39.9,
+            booking_date="2025-05-14",
+            description="BONIFICO DA CLAUDIA CUZZI DA BPPIITRRXXX URI",
+            exclude_bank_id=10,
+        )
+        conn.close()
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["shopify_order_id"], 7016959148368)
 
 
 if __name__ == "__main__":

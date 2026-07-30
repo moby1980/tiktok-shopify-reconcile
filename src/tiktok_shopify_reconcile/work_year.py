@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -19,6 +20,8 @@ BANK_QUERY_RESET_KEYS = frozenset(
 BROWSE_FILTER_SECTIONS = frozenset({"bank", "paypal", "credit_card"})
 BROWSE_FILTER_COOKIE_PREFIX = "shopify_hub_bf_"
 BROWSE_FILTER_COOKIE_MAX_AGE = 30 * 24 * 3600
+WORK_YEAR_REDIRECT_BUST_QS = "_wy"
+REPORT_INCASSI_MOSTRA_TUTTI_QS = "mostra_tutti"
 
 APP_DISPLAY_NAME = "Shopify Hub"
 WORK_YEAR_COOKIE_NAME = "shopify_hub_work_year"
@@ -42,6 +45,11 @@ def get_work_year_from_request(request: Request) -> int | None:
 
 def browse_skip_work_year_cookie(request: Request) -> bool:
     return (request.query_params.get("nocookie") or "").strip() == "1"
+
+
+def report_incassi_skip_work_year(request: Request) -> bool:
+    """Report incassi: solo ``mostra_tutti=1`` disattiva l'anno di lavoro (non ``nocookie``)."""
+    return (request.query_params.get(REPORT_INCASSI_MOSTRA_TUTTI_QS) or "").strip() == "1"
 
 
 def work_year_bounds(year: int) -> tuple[str, str]:
@@ -164,6 +172,12 @@ def apply_browse_filter_cookies(
     if (request.query_params.get(BROWSE_CLEAR_FILTER_QS) or "").strip() == "1":
         response.delete_cookie(name, path="/")
         return response
+    # Viste temporanee (?nocookie=1: riprendi segnalibro, link nota→estratto,
+    # «mostra tutti gli anni») non devono rendere persistente il filtro: senza
+    # questo, il «riprendi» salvava il mese del segnalibro come filtro sticky e
+    # la vista normale della banca restava filtrata.
+    if browse_skip_work_year_cookie(request):
+        return response
     if (request.query_params.get(BANK_APPLY_FILTER_QS) or "").strip() == "1":
         if custom and (from_date or to_date):
             response.set_cookie(
@@ -234,6 +248,58 @@ def bank_browse_dates(
     return fd, td, False
 
 
+def report_incassi_dates(
+    request: Request, *, section: str = "bank"
+) -> tuple[str, str, bool]:
+    """
+    Report incassi: sempre 01/01–31/12 dell'anno in header salvo ``mostra_tutti=1``.
+
+    Ignora ``nocookie=1`` delle pagine browse; stesso cookie filtro di Banca/PayPal/Carta.
+    """
+    raw_from = normalize_browse_date(
+        (request.query_params.get("from_date") or "").strip() or None
+    )
+    raw_to = normalize_browse_date(
+        (request.query_params.get("to_date") or "").strip() or None
+    )
+    apply = (request.query_params.get(BANK_APPLY_FILTER_QS) or "").strip() == "1"
+
+    if apply and not raw_from and not raw_to:
+        wy = get_work_year_from_request(request)
+        if wy is not None and not report_incassi_skip_work_year(request):
+            fd, td = work_year_bounds(wy)
+            return fd, td, False
+        return "", "", False
+
+    if not apply:
+        saved = parse_browse_filter_cookie(request, section)
+        if saved:
+            raw_from = saved.get("from_date") or raw_from
+            raw_to = saved.get("to_date") or raw_to
+            apply = True
+
+    if report_incassi_skip_work_year(request):
+        return raw_from or "", raw_to or "", apply and bool(raw_from or raw_to)
+
+    wy = get_work_year_from_request(request)
+
+    if apply and (raw_from or raw_to):
+        if wy is None:
+            return raw_from or "", raw_to or "", True
+        custom = (raw_from, raw_to) != work_year_bounds(wy)
+        return raw_from or "", raw_to or "", custom
+
+    if wy is None:
+        return raw_from or "", raw_to or "", apply and bool(raw_from or raw_to)
+
+    if not apply:
+        fd, td = work_year_bounds(wy)
+        return fd, td, False
+
+    fd, td = work_year_bounds(wy)
+    return fd, td, False
+
+
 def saved_browse_query(request: Request, *, section: str, query: str) -> str:
     """Ripristina la ricerca testuale dal cookie se l'URL non ha ``q``."""
     q = (query or "").strip()
@@ -248,12 +314,22 @@ def saved_browse_query(request: Request, *, section: str, query: str) -> str:
     return ""
 
 
+WORK_YEAR_PAGINATED_PREFIXES = ("/browse/",)
+WORK_YEAR_PAGINATED_PATHS = frozenset({"/receipts", "/goodbarber", "/stripe-payouts"})
+
+
+def work_year_change_resets_pagination(path: str) -> bool:
+    p = path or "/"
+    return p in WORK_YEAR_PAGINATED_PATHS or p.startswith(WORK_YEAR_PAGINATED_PREFIXES)
+
+
 def next_url_after_work_year_change(
     path_and_query: str,
     *,
     work_year: int | None = None,
 ) -> str:
-    """Cambio anno su Banca: reset filtro → 01-01 … 31-12 (senza apply_filter)."""
+    """Cambio anno: reset filtro date → anno intero; page=1 solo su liste paginate."""
+    _ = work_year
     parsed = urlparse(path_and_query)
     path = parsed.path or "/"
     items = (
@@ -264,9 +340,17 @@ def next_url_after_work_year_change(
     items = [
         (k, v)
         for k, v in items
-        if k not in BANK_QUERY_RESET_KEYS and k != "page"
+        if k not in BANK_QUERY_RESET_KEYS
+        and k not in (
+            "page",
+            "nocookie",
+            REPORT_INCASSI_MOSTRA_TUTTI_QS,
+            WORK_YEAR_REDIRECT_BUST_QS,
+        )
     ]
-    items.append(("page", "1"))
+    if work_year_change_resets_pagination(path):
+        items.append(("page", "1"))
+    items.append((WORK_YEAR_REDIRECT_BUST_QS, str(int(time.time()))))
     new_query = urlencode(items)
     return urlunparse(
         (parsed.scheme, parsed.netloc, path, parsed.params, new_query, parsed.fragment)
@@ -311,3 +395,64 @@ def append_work_year_query(url_query: dict[str, str], request: Request) -> dict[
         out["nocookie"] = "1"
         return out
     return url_query
+
+
+def append_report_incassi_query(
+    url_query: dict[str, str], request: Request
+) -> dict[str, str]:
+    if report_incassi_skip_work_year(request):
+        out = dict(url_query)
+        out[REPORT_INCASSI_MOSTRA_TUTTI_QS] = "1"
+        return out
+    return url_query
+
+
+def work_year_nav_url(
+    path: str,
+    request: Request,
+    *,
+    query: dict[str, str] | None = None,
+) -> str:
+    """
+    URL di navigazione con anno di lavoro propagato (date in query su ricevute).
+
+    Evita pagine stale da BFCache quando si passa tra report incassi e ricevute.
+    """
+    parsed = urlparse(path)
+    base_path = parsed.path or path
+    q: dict[str, str] = dict(query or {})
+    if parsed.query:
+        for k, v in parse_qsl(parsed.query, keep_blank_values=True):
+            q.setdefault(k, v)
+
+    p = base_path.rstrip("/") or "/"
+    if p.endswith("/report/incassi"):
+        q.pop("nocookie", None)
+        q.pop(REPORT_INCASSI_MOSTRA_TUTTI_QS, None)
+        wy = get_work_year_from_request(request)
+        if wy is not None:
+            fd, td = work_year_bounds(wy)
+            q["from_date"] = fd
+            q["to_date"] = td
+    elif p == "/receipts":
+        q.pop("nocookie", None)
+        wy = get_work_year_from_request(request)
+        if wy is not None:
+            fd, td = work_year_bounds(wy)
+            q["from_date"] = fd
+            q["to_date"] = td
+    else:
+        q = append_work_year_query(q, request)
+
+    qs = urlencode(q)
+    return f"{base_path}?{qs}" if qs else base_path
+
+
+def work_year_skip_filter_url(request: Request) -> str:
+    """Link «Mostra tutti gli anni» coerente con la pagina corrente."""
+    path = (request.url.path or "/").rstrip("/") or "/"
+    if path.endswith("/report/incassi"):
+        q = append_report_incassi_query({}, request)
+        q[REPORT_INCASSI_MOSTRA_TUTTI_QS] = "1"
+        return f"{path}?" + urlencode(q)
+    return f"{path}?nocookie=1"

@@ -15,12 +15,15 @@ from tiktok_shopify_reconcile.receipt_build import (
     uses_detailed_receipt_format,
 )
 from tiktok_shopify_reconcile.receipt_pdf import write_receipt_pdf_2026
+from tiktok_shopify_reconcile.receipt_archive_import import sync_regiva_index_from_receipt
 from tiktok_shopify_reconcile.receipt_regiva import (
+    allocate_regiva_number,
+    align_regiva_sequence_to_receipts,
     build_regiva_rank_map,
     count_orders_in_year,
     list_orders_ranked_for_year,
     order_date_sql_expr,
-    regiva_number_for_order,
+    peek_next_regiva_number,
     update_regiva_sequence_year,
 )
 from tiktok_shopify_reconcile.database import ensure_shopify_table
@@ -54,6 +57,7 @@ class ReceiptOrderRow:
     pdf_relpath: str | None
     uses_detailed_format: bool
     expected_regiva_number: int | None = None
+    next_regiva_number: int | None = None
 
 
 @dataclass
@@ -63,6 +67,7 @@ class ReceiptListStats:
     with_receipt_on_page: int
     regiva_year: int | None = None
     regiva_last_number: int | None = None
+    regiva_next_number: int | None = None
     orders_in_year: int | None = None
     receipts_in_year: int | None = None
 
@@ -80,7 +85,23 @@ def sync_regiva_numbers_for_year(
     regenerate_ids: set[int] | None = None,
 ) -> list[int]:
     """
-    Allinea progressivi REGIVA alla posizione cronologica nell'anno.
+    Allinea ``regiva_sequence`` al massimo progressivo già emesso.
+    Non rinumera le ricevute esistenti (numerazione = sequenza contabile).
+    """
+    _ = data_dir, regenerate_ids
+    update_regiva_sequence_year(conn, year)
+    return []
+
+
+def renumber_regiva_receipts_by_order_rank(
+    conn: sqlite3.Connection,
+    year: int,
+    data_dir: Path,
+    *,
+    regenerate_ids: set[int] | None = None,
+) -> list[int]:
+    """
+    Riassegna i progressivi REGIVA in base alla posizione cronologica dell'ordine.
     Rigenera PDF se il numero o il percorso cambiano (o se l'ordine è in regenerate_ids).
     """
     rank = build_regiva_rank_map(conn, year)
@@ -221,7 +242,7 @@ def create_receipt_for_shopify_order(
     force_regenerate: bool = False,
     skip_year_sync: bool = False,
 ) -> ReceiptResult:
-    """Crea ricevuta (1:1 ordine Shopify). Progressivo = posizione per data ordine nell'anno."""
+    """Crea ricevuta (1:1 ordine Shopify). Progressivo = sequenza contabile annuale."""
     data_dir = (data_dir or Path("data")).resolve()
     conn = sqlite3.connect(db_path)
     created = True
@@ -260,14 +281,8 @@ def create_receipt_for_shopify_order(
                 (data_dir / str(rel)) if rel else data_dir / _receipt_pdf_relpath(int(ryear), int(rnum), on)
             )
             if not skip_year_sync:
-                sync_regiva_numbers_for_year(conn, int(ryear), data_dir)
-                row2 = conn.execute(
-                    "SELECT regiva_number, pdf_relpath FROM receipts WHERE id = ?",
-                    (int(rid),),
-                ).fetchone()
-                if row2:
-                    rnum, rel = row2[0], row2[1]
-                    out_abs = (data_dir / str(rel)) if rel else out_abs
+                update_regiva_sequence_year(conn, int(ryear))
+            sync_regiva_index_from_receipt(conn, shopify_order_id, imported_at=now)
             conn.commit()
             return ReceiptResult(
                 receipt_id=int(rid),
@@ -278,7 +293,11 @@ def create_receipt_for_shopify_order(
             )
 
         sync_regiva_numbers_for_year(conn, y, data_dir)
-        regiva_n = regiva_number_for_order(conn, shopify_order_id, y)
+        if existing and force_regenerate:
+            regiva_n = int(existing[2])
+        else:
+            align_regiva_sequence_to_receipts(conn, y)
+            regiva_n = allocate_regiva_number(conn, y)
         full_rel = _receipt_pdf_relpath(y, regiva_n, on)
         out_abs = (data_dir / full_rel).resolve()
         out_abs.parent.mkdir(parents=True, exist_ok=True)
@@ -351,12 +370,7 @@ def create_receipt_for_shopify_order(
             rid = int(cur.lastrowid)
 
         if not skip_year_sync:
-            sync_regiva_numbers_for_year(
-                conn,
-                y,
-                data_dir,
-                regenerate_ids={shopify_order_id} if force_regenerate else None,
-            )
+            update_regiva_sequence_year(conn, y)
             row2 = conn.execute(
                 "SELECT regiva_number, pdf_relpath FROM receipts WHERE id = ?",
                 (rid,),
@@ -377,6 +391,7 @@ def create_receipt_for_shopify_order(
             """,
             (shopify_order_id, rid, now),
         )
+        sync_regiva_index_from_receipt(conn, shopify_order_id, imported_at=now)
         curv = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='view' AND name='reconciliation_orders'"
         )
@@ -531,17 +546,16 @@ def fetch_receipt_order_rows(
         regiva_last: int | None = None
         orders_in_year: int | None = None
         receipts_in_year: int | None = None
-        rank_map: dict[int, int] = {}
+        next_regiva: int | None = None
         if from_date and len(from_date.strip()) >= 4:
             try:
                 regiva_year = int(from_date.strip()[:4])
-                rank_map = build_regiva_rank_map(conn, regiva_year)
                 regiva_last = get_regiva_progress(conn, regiva_year)
                 orders_in_year = count_orders_in_year(conn, regiva_year)
                 receipts_in_year = count_receipts_in_year(conn, regiva_year)
+                next_regiva = peek_next_regiva_number(conn, regiva_year)
             except ValueError:
                 pass
-
         rows: list[ReceiptOrderRow] = []
         missing_n = with_n = 0
         for r in raw:
@@ -555,7 +569,6 @@ def fetch_receipt_order_rows(
             else:
                 missing_n += 1
             oid = int(r[0])
-            expected = rank_map.get(oid) if rank_map else None
             rows.append(
                 ReceiptOrderRow(
                     shopify_order_id=oid,
@@ -566,7 +579,7 @@ def fetch_receipt_order_rows(
                     receipt_id=int(r[7]) if r[7] is not None else None,
                     regiva_year=int(r[8]) if r[8] is not None else None,
                     regiva_number=int(r[9]) if r[9] is not None else None,
-                    expected_regiva_number=expected,
+                    next_regiva_number=next_regiva,
                     pdf_relpath=str(r[10]) if r[10] else None,
                     uses_detailed_format=should_use_detailed_receipt(
                         conn, oid, order_y
@@ -579,6 +592,7 @@ def fetch_receipt_order_rows(
             with_receipt_on_page=with_n,
             regiva_year=regiva_year,
             regiva_last_number=regiva_last,
+            regiva_next_number=next_regiva,
             orders_in_year=orders_in_year,
             receipts_in_year=receipts_in_year,
         )
@@ -701,7 +715,11 @@ def generate_missing_receipts_for_year(
     data_dir: Path | None = None,
     force_regenerate: bool = False,
 ) -> tuple[list[ReceiptResult], list[tuple[int, str]]]:
-    """Genera tutte le ricevute mancanti dell'anno, dal primo ordine cronologico."""
+    """Genera tutte le ricevute mancanti dell'anno, dal primo ordine cronologico.
+
+    Esclude ordini annullati (voided/cancelled) e ordini a totale zero, come
+    ``list_orders_ranked_for_year`` (stesse regole di incasso / registro corrispettivi).
+    """
     data_dir = (data_dir or Path("data")).resolve()
     conn = sqlite3.connect(db_path)
     try:
@@ -720,6 +738,13 @@ def generate_missing_receipts_for_year(
         conn.close()
     if not ids:
         return [], []
+    conn = sqlite3.connect(db_path)
+    try:
+        ensure_extended_schema(conn)
+        align_regiva_sequence_to_receipts(conn, int(year))
+        conn.commit()
+    finally:
+        conn.close()
     return create_receipts_batch(
         db_path=db_path,
         shopify_order_ids=ids,

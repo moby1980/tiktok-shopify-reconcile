@@ -24,6 +24,16 @@ from tiktok_shopify_reconcile.pipeline import (
     run_import,
 )
 from tiktok_shopify_reconcile.receipts import create_receipt_for_shopify_order
+from tiktok_shopify_reconcile.receipt_purge import (
+    PURGE_GUIDANCE_IT,
+    format_purge_plan,
+    plan_purge_regiva_year,
+    purge_regiva_year,
+)
+from tiktok_shopify_reconcile.receipt_regiva import (
+    inspect_regiva_sequence,
+    set_regiva_sequence,
+)
 from tiktok_shopify_reconcile.receipt_archive_import import (
     clear_auto_written_bank_regiva,
     import_receipt_archive_directory,
@@ -188,6 +198,74 @@ def main() -> None:
     rc.add_argument("--shopify-order-id", type=int, required=True)
     rc.add_argument("--data-dir", type=Path, default=Path("data"))
     rc.add_argument("--year", type=int, default=None, help="Anno numerazione REGIVA")
+
+    rseq = sub.add_parser(
+        "set-regiva-sequence",
+        help="Imposta il prossimo progressivo REGIVA per un anno (es. --next 399)",
+    )
+    rseq.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
+    rseq.add_argument("--year", type=int, required=True, help="Anno REGIVA")
+    rseq.add_argument(
+        "--next",
+        type=int,
+        required=True,
+        help="Prossimo numero da assegnare (salva last_number = next - 1)",
+    )
+
+    rseq_show = sub.add_parser(
+        "regiva-sequence-status",
+        help="Mostra sequenza REGIVA e massimo progressivo in ricevute",
+    )
+    rseq_show.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
+    rseq_show.add_argument("--year", type=int, required=True, help="Anno REGIVA")
+
+    rpurge = sub.add_parser(
+        "purge-regiva-year",
+        help="Elimina ricevute REGIVA (PDF + DB) per anno; default parziale da --from-number",
+    )
+    rpurge.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
+    rpurge.add_argument("--data-dir", type=Path, default=Path("data"))
+    rpurge.add_argument("--year", type=int, required=True, help="Anno REGIVA")
+    rpurge.add_argument(
+        "--from-number",
+        type=int,
+        default=399,
+        help="Elimina solo progressivi >= N (default 399; ignorato con --all)",
+    )
+    rpurge.add_argument(
+        "--all",
+        action="store_true",
+        help="Purge totale anno: tutti i PDF in ricevute/ANNO e tutte le righe receipts/indice",
+    )
+    rpurge.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Mostra cosa verrebbe eliminato senza modificare nulla",
+    )
+    rpurge.add_argument(
+        "--confirm",
+        action="store_true",
+        help="Conferma eliminazione reale (obbligatorio senza --dry-run)",
+    )
+
+    raudit = sub.add_parser(
+        "audit-receipts-vs-orders",
+        help="Confronta ricevute REGIVA con ordini Shopify importati",
+    )
+    raudit.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
+    raudit.add_argument("--year", type=int, default=2025, help="Anno REGIVA")
+    raudit.add_argument(
+        "--max-regiva",
+        type=int,
+        default=398,
+        help="Progressivo REGIVA massimo (default 398, allineato contabilità)",
+    )
+    raudit.add_argument(
+        "--limit",
+        type=int,
+        default=15,
+        help="Righe di dettaglio per categoria nel report",
+    )
 
     rarch = sub.add_parser(
         "receipt-archive-import",
@@ -488,7 +566,9 @@ def main() -> None:
         print(
             f"Incassi banca con riferimento impostato: {s.matched} "
             f"(TikTok senza SH: {s.matched_tt_payment_only}, "
-            f"Shopify payout: {s.matched_shopify_payout}), "
+            f"Shopify payout: {s.matched_shopify_payout}, "
+            f"PayPal→banca: {s.matched_paypal_payout}, "
+            f"YouTube/Google note PN: {s.matched_google_yt_pn}), "
             f"ambigui (più candidati): {s.ambiguous}, "
             f"incassi senza abbinamento: {s.skipped_no_tiktok_payment}, "
             f"movimenti in entrata valutati: {s.updated_rows}"
@@ -541,6 +621,107 @@ def main() -> None:
         print(
             f"Ricevuta REGIVA {out.regiva_number}/{out.regiva_year} id={out.receipt_id} -> {out.pdf_path}"
         )
+    elif args.cmd == "set-regiva-sequence":
+        import sqlite3
+
+        from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema
+
+        conn = sqlite3.connect(args.db)
+        try:
+            ensure_extended_schema(conn)
+            warnings = set_regiva_sequence(conn, args.year, args.next)
+            conn.commit()
+            status = inspect_regiva_sequence(conn, args.year)
+        finally:
+            conn.close()
+        print(
+            f"Anno {args.year}: prossimo progressivo REGIVA = {status.next_number} "
+            f"(last_number={status.sequence_last})."
+        )
+        for w in warnings:
+            print(f"ATTENZIONE: {w}")
+    elif args.cmd == "regiva-sequence-status":
+        import sqlite3
+
+        from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema
+
+        conn = sqlite3.connect(args.db)
+        try:
+            ensure_extended_schema(conn)
+            status = inspect_regiva_sequence(conn, args.year)
+        finally:
+            conn.close()
+        print(f"Anno {status.year}:")
+        print(f"  regiva_sequence.last_number = {status.sequence_last}")
+        print(f"  prossimo numero             = {status.next_number}")
+        print(f"  max in receipts             = {status.receipts_max}")
+        print(f"  ricevute in DB              = {status.receipts_count}")
+        if status.receipts_at_or_above_next:
+            print(
+                f"  ATTENZIONE: {status.receipts_at_or_above_next} ricevute "
+                f"con numero >= {status.next_number}"
+            )
+    elif args.cmd == "audit-receipts-vs-orders":
+        from tiktok_shopify_reconcile.audit_receipts_vs_orders import (
+            audit_receipts_vs_orders,
+            format_audit_report_it,
+        )
+
+        report = audit_receipts_vs_orders(
+            args.db,
+            year=args.year,
+            max_regiva=args.max_regiva,
+        )
+        print(format_audit_report_it(report, limit=args.limit))
+    elif args.cmd == "purge-regiva-year":
+        import sqlite3
+
+        from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema
+
+        if not args.dry_run and not args.confirm:
+            print("Specificare --dry-run (anteprima) oppure --confirm (elimina davvero).")
+            print()
+            print(PURGE_GUIDANCE_IT)
+            raise SystemExit(2)
+        conn = sqlite3.connect(args.db)
+        try:
+            ensure_extended_schema(conn)
+            if args.dry_run:
+                plan = plan_purge_regiva_year(
+                    conn,
+                    args.year,
+                    data_dir=args.data_dir,
+                    all_numbers=args.all,
+                    from_number=None if args.all else args.from_number,
+                )
+                print(format_purge_plan(plan))
+                print()
+                print(PURGE_GUIDANCE_IT)
+            else:
+                result = purge_regiva_year(
+                    conn,
+                    args.year,
+                    data_dir=args.data_dir,
+                    all_numbers=args.all,
+                    from_number=None if args.all else args.from_number,
+                    dry_run=False,
+                    confirm=True,
+                )
+                p = result.plan
+                print(
+                    f"Eliminato: {result.receipts_deleted} receipts, "
+                    f"{result.index_deleted} indice, "
+                    f"{result.pdfs_deleted} PDF, "
+                    f"{result.matches_cleared} link reconciliation_matches, "
+                    f"{result.goodbarber_cleared} goodbarber scollegati."
+                )
+                if result.sequence_reset:
+                    print(
+                        f"Sequenza REGIVA {args.year} riallineata "
+                        f"(prossimo numero = max ricevute + 1)."
+                    )
+        finally:
+            conn.close()
     elif args.cmd == "receipt-archive-import":
         import sqlite3
 

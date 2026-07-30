@@ -60,7 +60,7 @@ class TestPayPalRegivaSuggestBrowse(unittest.TestCase):
             client = TestClient(app)
             resp = client.get("/browse/paypal_transactions?page=1&page_size=50")
             self.assertEqual(resp.status_code, 200, resp.text[:500])
-            self.assertIn('data-regiva-suggest="P7"', resp.text)
+            self.assertIn('data-regiva-value="P7"', resp.text)
             self.assertIn("js-regiva-suggest-part", resp.text)
 
 

@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Monitor spedizioni GLS · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Monitor spedizioni GLS</h1>
+  <p class="muted">
+    Monitor solo spedizioni <strong>Hub / MU162</strong> (AddParcel + Integrated).
+    Le etichette create su Web Labeling con «Nuova spedizione» sono un sistema separato e
+    <strong>non</strong> compaiono qui.
+    Consegna attesa: <strong>2–3 giorni</strong> (standard) o giorni da elenco
+    <strong>località disagiate</strong>. Spedizione Shopify standard: <strong>€6,90</strong> (Italia) o <strong>€15</strong> (estero)
+    — la colonna <strong>Sped. €</strong> è il costo spedizione addebitato al cliente;
+    <strong>Ordine €</strong> è il totale ordine Shopify.
+    Se hai accorpato più ordini in una sola spedizione fisica, usa <strong>Nascondi</strong>
+    sulle righe duplicate: restano in GLS ma non compaiono più nel monitor.
+  </p>
+  {% if flash_ok %}<p class="ok">{{ flash_ok }}</p>{% endif %}
+  {% if flash_err %}<p class="err">{{ flash_err }}</p>{% endif %}
+
+  <div class="bank-toolbar" style="display:flex; flex-wrap:wrap; gap:0.75rem; align-items:center; margin-bottom:1rem;">
+    <form method="post" action="/shipping/monitor/sync" class="js-wait-form" data-wait-message="Sync GLS e tracking…" style="margin:0;">
+      <button type="submit" class="bank-btn-soft">Sincronizza GLS</button>
+    </form>
+    <form method="post" action="/shipping/monitor/import-disagiati" enctype="multipart/form-data" style="margin:0; display:flex; gap:0.5rem; align-items:center;">
+      <label class="bank-btn-soft" style="cursor:pointer; margin:0;">
+        Località disagiate PDF
+        <input type="file" name="disagiati_pdf" accept=".pdf,application/pdf" style="display:none;" onchange="this.form.requestSubmit()" />
+      </label>
+    </form>
+    <a href="/shipping" class="bank-link-soft">← Spedizioni</a>
+    {% if not gls_ready %}<span class="err">MU162 non configurato</span>{% endif %}
+  </div>
+
+  <p class="muted" style="margin-top:0;">
+    Località disagiate in DB: <strong>{{ disagiati_count }}</strong> —
+    monitorate: <strong>{{ stats.total }}</strong> —
+    attive: <strong>{{ stats.active }}</strong> —
+    in ritardo/giacenza: <strong>{{ stats.late }}</strong> —
+    con alert: <strong>{{ stats.problems }}</strong>
+    {% if stats.hidden %}— nascoste (accorpati): <strong>{{ stats.hidden }}</strong>{% endif %}.
+  </p>
+
+  <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1rem;">
+    {% for key, label in filters %}
+    <a href="/shipping/monitor?filter={{ key }}" class="bank-link-soft" {% if filter == key %}style="font-weight:700;"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </div>
+
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>Ordine</th>
+          <th>N. sped.</th>
+          <th>Data</th>
+          <th>Stato track</th>
+          <th>Giorni</th>
+          <th>Attesi</th>
+          <th>Ordine €</th>
+          <th>Sped. €</th>
+          <th>Disagiata</th>
+          <th>Alert</th>
+          <th>Destinatario</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in rows %}
+        <tr {% if row.alerts %}style="background:rgba(255,80,80,0.06);"{% endif %}>
+          <td>
+            {% if row.shopify_order_id %}
+            <a href="/shopify/order/{{ row.shopify_order_id }}">{{ row.order_name or row.shopify_order_id }}</a>
+            {% if row.customer_name %}<br><span class="muted" style="font-size:0.9rem;">{{ row.customer_name }}</span>{% endif %}
+            {% else %}<span class="muted">—</span>{% endif %}
+          </td>
+          <td><code>{{ row.num_spedizione }}</code></td>
+          <td>{{ row.ship_date_it or "" }}</td>
+          <td>{{ row.track_status_label }}</td>
+          <td>{{ row.days_in_transit if row.days_in_transit is not none else "—" }}</td>
+          <td>{{ row.expected_days }}</td>
+          <td>
+            {% if row.order_total_eur is not none %}
+              {{ "%.2f"|format(row.order_total_eur) }}
+            {% else %}—{% endif %}
+          </td>
+          <td>
+            {% if row.shipping_amount_eur is not none %}
+              {{ "%.2f"|format(row.shipping_amount_eur) }}
+              {% if row.shipping_cost_flag %}<span class="{{ row.shipping_cost_flag_class }}">{{ row.shipping_cost_flag }}</span>{% endif %}
+            {% else %}—{% endif %}
+          </td>
+          <td>{% if row.is_disagiata %}<span class="ok">Sì</span>{% else %}—{% endif %}</td>
+          <td class="muted" style="font-size:0.85rem;">{{ row.alerts_label or "—" }}</td>
+          <td>{{ row.recipient_city or "" }}{% if row.recipient_zip %} ({{ row.recipient_zip }}){% endif %}</td>
+          <td style="white-space:nowrap;">
+            {% if filter == 'hidden' %}
+            <form method="post" action="/shipping/monitor/unhide" style="margin:0;">
+              <input type="hidden" name="monitor_id" value="{{ row.id }}" />
+              <button type="submit" class="bank-btn-soft" style="font-size:0.85rem;">Ripristina</button>
+            </form>
+            {% else %}
+            <form method="post" action="/shipping/monitor/hide" style="margin:0;"
+                  onsubmit="return confirm('Nascondere spedizione {{ row.num_spedizione }}? (es. accorpata in un altro collo)');">
+              <input type="hidden" name="monitor_id" value="{{ row.id }}" />
+              <input type="hidden" name="filter" value="{{ filter }}" />
+              <button type="submit" class="bank-btn-soft" style="font-size:0.85rem;">Nascondi</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      {% if not rows %}
+        <tr><td colspan="12" class="muted">Nessuna spedizione Hub — premi <strong>Sincronizza GLS</strong> e importa il PDF località disagiate.</td></tr>
+      {% endif %}
+      </tbody>
+    </table>
+  </div>
+  {% if total > rows|length %}
+  <p class="muted">Mostrate {{ rows|length }} di {{ total }}.</p>
+  {% endif %}
+</div>
+{% endblock %}

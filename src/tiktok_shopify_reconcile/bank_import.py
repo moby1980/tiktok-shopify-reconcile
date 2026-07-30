@@ -292,6 +292,9 @@ def reclassify_bank_transactions(conn: sqlite3.Connection) -> int:
                 (new_deb, new_cred, int(rid)),
             )
             updated += 1
+    from tiktok_shopify_reconcile.bank_match import clear_shopify_match_from_outgoing_bank_rows
+
+    clear_shopify_match_from_outgoing_bank_rows(conn)
     return updated
 
 

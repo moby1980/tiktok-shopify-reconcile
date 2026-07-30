@@ -1,0 +1,20 @@
+{% if not reg %}
+<p class="muted">Digita un numero di reg PN e premi Invio.</p>
+{% elif not rows %}
+<p class="muted">Nessun movimento con reg PN <strong>{{ reg }}</strong> su Banca, Carta o PayPal.</p>
+{% else %}
+<p class="muted">{{ rows|length }} {{ 'movimenti' if rows|length != 1 else 'movimento' }} per reg PN <strong>{{ reg }}</strong>:</p>
+<ul class="reg-search-list">
+  {% for r in rows %}
+  <li>
+    <a href="{{ r.url }}" class="reg-search-link">
+      <span class="reg-search-badge reg-search-badge--{{ r.source }}">{{ r.source_label }}</span>
+      <span class="reg-search-reg">{{ r.reg }}</span>
+      <span class="reg-search-date">{{ r.date_it }}</span>
+      <span class="reg-search-amount">{{ r.amount_display }}</span>
+      <span class="reg-search-desc">{{ r.description }}</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}

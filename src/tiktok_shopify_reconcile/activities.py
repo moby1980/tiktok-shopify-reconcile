@@ -568,6 +568,29 @@ def delete_attachment(
     return activity_id
 
 
+def delete_activity(
+    conn: sqlite3.Connection,
+    activity_id: int,
+    storage_root: Path,
+) -> bool:
+    """Elimina un'attività con eventi, reminder, allegati e file su disco."""
+    import shutil
+
+    ensure_extended_schema(conn)
+    row = conn.execute("SELECT id FROM activities WHERE id = ?", (activity_id,)).fetchone()
+    if not row:
+        return False
+    att_dir = activity_attachments_dir(storage_root, activity_id)
+    # SQLite: FK CASCADE non garantito (foreign_keys off) → delete espliciti.
+    conn.execute("DELETE FROM activity_attachments WHERE activity_id = ?", (activity_id,))
+    conn.execute("DELETE FROM activity_reminders WHERE activity_id = ?", (activity_id,))
+    conn.execute("DELETE FROM activity_events WHERE activity_id = ?", (activity_id,))
+    conn.execute("DELETE FROM activities WHERE id = ?", (activity_id,))
+    if att_dir.exists():
+        shutil.rmtree(att_dir, ignore_errors=True)
+    return True
+
+
 def add_reminder(
     conn: sqlite3.Connection,
     activity_id: int,

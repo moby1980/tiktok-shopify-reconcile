@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Registro corrispettivi · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Registro corrispettivi</h1>
+  <p class="muted">
+    Registro mensile dei corrispettivi e-commerce per il commercialista: un foglio Excel per mese
+    con data ordine, numero ordine, imponibile, IVA 22% e totale corrispettivi.
+    Esclusi ordini annullati e ordini a totale zero.
+    Imponibile calcolato dal totale ordine con IVA 22% inclusa (totale ÷ 1,22).
+    Per Note PN e lista senza incasso usate
+    <a href="/report/incassi?canale=mancanti">Report incassi → Senza incasso</a>.
+  </p>
+  {% if work_year_filter_active %}
+  <p class="muted">
+    Anno di lavoro in header: <strong>{{ work_year }}</strong> — il selettore sotto usa lo stesso anno
+    salvo modifica manuale.
+  </p>
+  {% elif work_year %}
+  <p class="muted">
+    Anno di lavoro <strong>{{ work_year }}</strong> impostato in header.
+  </p>
+  {% endif %}
+
+  {% if flash_ok %}<p class="ok">{{ flash_ok }}</p>{% endif %}
+  {% if flash_err %}<p class="err">{{ flash_err }}</p>{% endif %}
+
+  <form method="get" action="/registro-corrispettivi" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0.75rem 0;">
+    <label for="year">Anno</label>
+    <input
+      id="year"
+      type="number"
+      name="year"
+      value="{{ year }}"
+      min="1990"
+      max="2100"
+      class="bank-input-light"
+      style="width:6rem;"
+    />
+    <button type="submit" class="bank-btn-soft">Aggiorna</button>
+  </form>
+
+  <div class="bank-toolbar" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.75rem;">
+    <a href="{{ export_url }}" class="bank-btn-soft" title="Registro completo per il commercialista">
+      Scarica Excel
+    </a>
+  </div>
+
+  {% if summary.senza_incasso_count and summary.senza_incasso_count > 0 %}
+  <p class="shopify-incasso-banner">
+    <strong>{{ summary.senza_incasso_count }}</strong>
+    ordini bonifico senza incasso banca —
+    <a href="/report/incassi?canale=mancanti">gestisci su Report incassi</a>
+  </p>
+  {% endif %}
+
+  <table class="browse-table" style="max-width:48rem;">
+    <tbody>
+      <tr>
+        <th scope="row">Anno</th>
+        <td>{{ year }}</td>
+      </tr>
+      <tr>
+        <th scope="row">Corrispettivi inclusi</th>
+        <td>{{ summary.count }}</td>
+      </tr>
+      <tr>
+        <th scope="row">Senza incasso (bonifico)</th>
+        <td>
+          {{ summary.senza_incasso_count }}
+          {% if summary.senza_incasso_count %}
+          — <a href="/report/incassi?canale=mancanti">apri lista</a>
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th scope="row">Totale imponibile</th>
+        <td>€ {{ "%.2f"|format(summary.total_imponibile)|replace(".", ",") }}</td>
+      </tr>
+      <tr>
+        <th scope="row">Totale IVA 22%</th>
+        <td>€ {{ "%.2f"|format(summary.total_iva22)|replace(".", ",") }}</td>
+      </tr>
+      <tr>
+        <th scope="row">Totale corrispettivi</th>
+        <td>€ {{ "%.2f"|format(summary.total_eur)|replace(".", ",") }}</td>
+      </tr>
+      <tr>
+        <th scope="row">Mesi con dati</th>
+        <td>{{ summary.months_with_data }} / 12</td>
+      </tr>
+      <tr>
+        <th scope="row">Fatture emesse</th>
+        <td>{{ summary.invoices_count }}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  {% if rows %}
+  <h2 style="margin-top:1.5rem; font-size:1.1rem;">Anteprima</h2>
+  <div style="overflow-x:auto; margin-top:0.5rem;">
+    <table class="browse-table">
+      <thead>
+        <tr>
+          {% for col in preview_columns %}
+          <th>{{ col.header }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          {% for col in preview_columns %}
+          <td>
+            {% if col.key == 'order_label' %}
+              <a href="/shopify/order/{{ r.shopify_order_id }}">{{ r.order_label }}</a>
+            {% elif col.key == 'regiva_number' %}
+              {{ r.regiva_number if r.regiva_number is not none else "—" }}
+            {% elif col.amount and r[col.key] is not none %}
+              € {{ "%.2f"|format(r[col.key])|replace(".", ",") }}
+            {% elif col.amount %}
+            {% else %}
+              {{ r[col.key] }}
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr style="font-weight:700;">
+          <td colspan="3">Totali anno</td>
+          {% for col in preview_columns[3:] %}
+            {% if col.summary_key %}
+            <td>€ {{ "%.2f"|format(summary[col.summary_key])|replace(".", ",") }}</td>
+            {% else %}
+            <td></td>
+            {% endif %}
+          {% endfor %}
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted" style="margin-top:1rem;">
+    Nessun corrispettivo per l'anno selezionato.
+  </p>
+  {% endif %}
+
+  <p class="muted" style="margin-top:1rem;">
+    L'Excel ha 12 fogli mensili (imponibile, IVA 22%, totale) destinati al commercialista.
+  </p>
+</div>
+{% endblock %}

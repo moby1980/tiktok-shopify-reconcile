@@ -6,9 +6,18 @@ from pathlib import Path
 from starlette.requests import Request
 
 from tiktok_shopify_reconcile.pn_notes import (
+    STATEMENT_BANK,
+    STATEMENT_CARD,
+    STATEMENT_PAYPAL,
     create_pn_note,
+    create_pn_note_from_bank,
+    ensure_pn_note_for_anomaly_reg,
+    ensure_pn_note_for_anomaly_statement_reg,
     list_pn_notes,
     pn_note_ids_by_reg,
+    search_statement_rows_by_reg,
+    statement_context_for_pn_note,
+    sync_pn_note_reg_from_statement_reg,
     update_pn_note,
 )
 from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema
@@ -58,6 +67,63 @@ class TestPnNotesDates(unittest.TestCase):
         fd, td, _custom = _pn_notes_dates(req)
         self.assertEqual(fd, "2026-01-01")
         self.assertEqual(td, "2026-12-31")
+
+
+class TestNextRegPnYearly(unittest.TestCase):
+    def test_auto_assigns_and_restarts_each_year(self):
+        from tiktok_shopify_reconcile.pn_notes import next_reg_pn_number
+
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            self.assertEqual(next_reg_pn_number(conn, 2026), 1)
+            id1 = create_pn_note(conn, note_date="2026-03-01", notes="a")
+            id2 = create_pn_note(conn, note_date="2026-04-01", notes="b")
+            r1 = conn.execute(
+                "SELECT reg_pn FROM pn_notes WHERE id=?", (id1,)
+            ).fetchone()[0]
+            r2 = conn.execute(
+                "SELECT reg_pn FROM pn_notes WHERE id=?", (id2,)
+            ).fetchone()[0]
+            self.assertEqual(r1, "1")
+            self.assertEqual(r2, "2")
+            self.assertEqual(next_reg_pn_number(conn, 2026), 3)
+            # Nuovo anno riparte da 1
+            self.assertEqual(next_reg_pn_number(conn, 2027), 1)
+            id3 = create_pn_note(conn, note_date="2027-01-15", notes="c")
+            r3 = conn.execute(
+                "SELECT reg_pn FROM pn_notes WHERE id=?", (id3,)
+            ).fetchone()[0]
+            self.assertEqual(r3, "1")
+            # Campo lasciato libero: valore esplicito non viene sovrascritto
+            id4 = create_pn_note(
+                conn, note_date="2027-02-01", reg_pn="99", notes="manual"
+            )
+            r4 = conn.execute(
+                "SELECT reg_pn FROM pn_notes WHERE id=?", (id4,)
+            ).fetchone()[0]
+            self.assertEqual(r4, "99")
+            self.assertEqual(next_reg_pn_number(conn, 2027), 100)
+            conn.close()
+
+    def test_pn_note_ids_by_reg_prefers_year(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            old = create_pn_note(
+                conn, note_date="2025-06-01", reg_pn="1", notes="2025"
+            )
+            new = create_pn_note(
+                conn, note_date="2026-06-01", reg_pn="1", notes="2026"
+            )
+            conn.commit()
+            self.assertEqual(
+                pn_note_ids_by_reg(conn, ["1"], preferred_year=2026)["1"], new
+            )
+            self.assertEqual(
+                pn_note_ids_by_reg(conn, ["1"], preferred_year=2025)["1"], old
+            )
+            conn.close()
 
 
 class TestPnNotesCreateVisibility(unittest.TestCase):
@@ -148,6 +214,42 @@ class TestPnNoteTypoYear(unittest.TestCase):
             self.assertEqual(row[0], "2025-04-28")
 
 
+class TestPnNoteCreateRedirect(unittest.TestCase):
+    def test_redirect_uses_normalized_year_after_typo(self):
+        import os
+
+        from fastapi.testclient import TestClient
+
+        from tiktok_shopify_reconcile.web.app import app
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "reconcile.db"
+            conn = sqlite3.connect(db)
+            ensure_extended_schema(conn)
+            conn.close()
+
+            prev = os.environ.get("TSR_DB")
+            os.environ["TSR_DB"] = str(db)
+            try:
+                client = TestClient(app)
+                resp = client.post(
+                    "/note-pn/create",
+                    data={"note_date": "0025-12-31", "notes": "F24"},
+                    follow_redirects=False,
+                )
+            finally:
+                if prev is None:
+                    os.environ.pop("TSR_DB", None)
+                else:
+                    os.environ["TSR_DB"] = prev
+
+            self.assertEqual(resp.status_code, 303)
+            location = resp.headers["location"]
+            self.assertIn("from_date=2025-01-01", location)
+            self.assertIn("to_date=2025-12-31", location)
+            self.assertNotIn("0025", location)
+
+
 class TestBulkSaveRedirect(unittest.TestCase):
     def test_accepts_internal_routes_beyond_browse(self):
         req = _request("")
@@ -207,6 +309,514 @@ class TestPnNotesBulkUpdate(unittest.TestCase):
             self.assertEqual(row[0], "200")
             self.assertEqual(row[1], "dopo")
             self.assertEqual(row[2], 1)
+
+
+class TestPnNoteRegSync(unittest.TestCase):
+    def test_sync_by_note_id(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            note_id = create_pn_note(conn, note_date="2025-06-01", reg_pn="100", notes="F24")
+            conn.commit()
+            ok = sync_pn_note_reg_from_statement_reg(
+                conn, note_id=note_id, old_reg="100", new_reg="200"
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT reg_pn FROM pn_notes WHERE id = ?", (note_id,)
+            ).fetchone()
+            conn.close()
+            self.assertTrue(ok)
+            self.assertEqual(row[0], "200")
+
+    def test_sync_by_old_reg_lookup(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            note_id = create_pn_note(conn, note_date="2025-06-01", reg_pn="?1")
+            conn.commit()
+            ok = sync_pn_note_reg_from_statement_reg(
+                conn, old_reg="?1", new_reg="300"
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT reg_pn, resolved FROM pn_notes WHERE id = ?", (note_id,)
+            ).fetchone()
+            conn.close()
+            self.assertTrue(ok)
+            self.assertEqual(row[0], "300")
+            self.assertEqual(row[1], 1)
+
+    def test_alfa_to_numeric_marks_resolved_by_note_id(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            note_id = create_pn_note(conn, note_date="2025-06-01", reg_pn="?1")
+            conn.commit()
+            ok = sync_pn_note_reg_from_statement_reg(
+                conn, note_id=note_id, old_reg="?1", new_reg="S227"
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT reg_pn, resolved FROM pn_notes WHERE id = ?", (note_id,)
+            ).fetchone()
+            conn.close()
+            self.assertTrue(ok)
+            self.assertEqual(row[0], "S227")
+            self.assertEqual(row[1], 1)
+
+    def test_numeric_to_numeric_does_not_mark_resolved(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            note_id = create_pn_note(conn, note_date="2025-06-01", reg_pn="100")
+            conn.commit()
+            sync_pn_note_reg_from_statement_reg(
+                conn, note_id=note_id, old_reg="100", new_reg="200"
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT reg_pn, resolved FROM pn_notes WHERE id = ?", (note_id,)
+            ).fetchone()
+            conn.close()
+            self.assertEqual(row[0], "200")
+            self.assertEqual(row[1], 0)
+
+    def test_ensure_creates_anomaly_note(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            note_id = ensure_pn_note_for_anomaly_reg(
+                conn,
+                reg_pn="?1",
+                note_date="2025-06-06",
+                statement_source=STATEMENT_BANK,
+                amount=164.02,
+            )
+            conn.commit()
+            row = conn.execute(
+                """
+                SELECT reg_pn, amount, statement_source, resolved
+                FROM pn_notes WHERE id = ?
+                """,
+                (note_id,),
+            ).fetchone()
+            conn.close()
+            self.assertIsNotNone(note_id)
+            assert note_id is not None
+            self.assertEqual(row[0], "?1")
+            self.assertAlmostEqual(row[1], 164.02)
+            self.assertEqual(row[2], "B")
+            self.assertEqual(row[3], 0)
+
+    def test_ensure_skips_standard_reg_pn(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            note_id = ensure_pn_note_for_anomaly_reg(
+                conn,
+                reg_pn="300",
+                note_date="2025-06-06",
+                statement_source=STATEMENT_BANK,
+            )
+            conn.commit()
+            count = conn.execute("SELECT COUNT(*) FROM pn_notes").fetchone()[0]
+            conn.close()
+            self.assertIsNone(note_id)
+            self.assertEqual(count, 0)
+
+    def test_statement_context_bank_paypal_card(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            conn.execute(
+                """
+                INSERT INTO bank_transactions (
+                  row_hash, imported_at, booking_date, credit, debit
+                ) VALUES ('b1', 'x', '2025-06-06', 164.02, 0)
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO paypal_transactions (
+                  paypal_transaction_id, row_hash, booking_date, credit, debit, imported_at
+                ) VALUES ('pp1', 'p1', '2025-07-01', 50.0, 0, 'x')
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO credit_card_transactions (
+                  row_hash, card_reference, operation_date, booking_date,
+                  amount_eur, debit, credit, source_file, imported_at
+                ) VALUES ('c1', 'card1', '2025-08-15', NULL, 99.5, 99.5, 0, 'f.csv', 'x')
+                """
+            )
+            conn.commit()
+            bank_id = conn.execute("SELECT id FROM bank_transactions").fetchone()[0]
+            pp_id = conn.execute("SELECT id FROM paypal_transactions").fetchone()[0]
+            cc_id = conn.execute("SELECT id FROM credit_card_transactions").fetchone()[0]
+            bank_ctx = statement_context_for_pn_note(
+                conn, table="bank_transactions", tx_id=bank_id
+            )
+            pp_ctx = statement_context_for_pn_note(
+                conn, table="paypal_transactions", tx_id=pp_id
+            )
+            cc_ctx = statement_context_for_pn_note(
+                conn, table="credit_card_transactions", tx_id=cc_id
+            )
+            conn.close()
+            self.assertEqual(bank_ctx, ("2025-06-06", 164.02, STATEMENT_BANK))
+            self.assertEqual(pp_ctx, ("2025-07-01", 50.0, STATEMENT_PAYPAL))
+            self.assertEqual(cc_ctx, ("2025-08-15", 99.5, STATEMENT_CARD))
+
+    def test_ensure_from_paypal_statement_row(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            conn.execute(
+                """
+                INSERT INTO paypal_transactions (
+                  paypal_transaction_id, row_hash, booking_date, credit, debit, imported_at
+                ) VALUES ('pp1', 'p1', '2025-07-01', 50.0, 0, 'x')
+                """
+            )
+            conn.commit()
+            tx_id = conn.execute("SELECT id FROM paypal_transactions").fetchone()[0]
+            note_id = ensure_pn_note_for_anomaly_statement_reg(
+                conn, table="paypal_transactions", tx_id=tx_id, reg_pn="?2"
+            )
+            conn.commit()
+            row = conn.execute(
+                """
+                SELECT note_date, amount, statement_source, reg_pn
+                FROM pn_notes WHERE id = ?
+                """,
+                (note_id,),
+            ).fetchone()
+            conn.close()
+            self.assertIsNotNone(note_id)
+            self.assertEqual(row[0], "2025-07-01")
+            self.assertAlmostEqual(row[1], 50.0)
+            self.assertEqual(row[2], STATEMENT_PAYPAL)
+            self.assertEqual(row[3], "?2")
+
+    def test_no_sync_when_unchanged(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            note_id = create_pn_note(conn, note_date="2025-06-01", reg_pn="100")
+            conn.commit()
+            ok = sync_pn_note_reg_from_statement_reg(
+                conn, note_id=note_id, old_reg="100", new_reg="100"
+            )
+            conn.close()
+            self.assertFalse(ok)
+
+
+class TestPnNoteNextYearFlag(unittest.TestCase):
+    def test_create_and_update_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            note_id = create_pn_note(
+                conn,
+                note_date="2025-12-20",
+                notes="Ratei da girare",
+                next_year_flag=True,
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT next_year_flag FROM pn_notes WHERE id = ?", (note_id,)
+            ).fetchone()
+            self.assertEqual(row[0], 1)
+
+            update_pn_note(conn, note_id, next_year_flag=False)
+            conn.commit()
+            row = conn.execute(
+                "SELECT next_year_flag FROM pn_notes WHERE id = ?", (note_id,)
+            ).fetchone()
+            conn.close()
+            self.assertEqual(row[0], 0)
+
+    def test_default_flag_is_zero(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            note_id = create_pn_note(conn, note_date="2025-05-10", notes="F24")
+            conn.commit()
+            rows = list_pn_notes(conn, resolved="all")
+            conn.close()
+            self.assertEqual(rows[0]["next_year_flag"], 0)
+
+
+class TestSearchStatementByReg(unittest.TestCase):
+    def _seed(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            """
+            INSERT INTO bank_transactions (
+              row_hash, imported_at, booking_date, description, credit, debit, reg_iva
+            ) VALUES ('b1', 'x', '2025-06-06', 'Bonifico fornitore', 0, 164.02, '186')
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO paypal_transactions (
+              paypal_transaction_id, row_hash, booking_date, description,
+              credit, debit, imported_at, reg_iva
+            ) VALUES ('pp1', 'p1', '2025-07-01', 'PayPal fornitore', 0, 50.0, 'x', 'P186')
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO credit_card_transactions (
+              row_hash, card_reference, operation_date, booking_date,
+              amount_eur, debit, credit, source_file, imported_at, reg_iva
+            ) VALUES ('c1', 'card1', '2025-08-15', NULL, 99.5, 99.5, 0, 'f.csv', 'x', '999')
+            """
+        )
+        conn.commit()
+
+    def test_matches_plain_number_across_channels_ignoring_prefix(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            self._seed(conn)
+            rows = search_statement_rows_by_reg(conn, "186")
+            conn.close()
+            # trova sia banca (186) sia PayPal (P186), non la carta (999)
+            sources = sorted(r["source"] for r in rows)
+            self.assertEqual(sources, [STATEMENT_BANK, STATEMENT_PAYPAL])
+            bank = next(r for r in rows if r["source"] == STATEMENT_BANK)
+            self.assertEqual(bank["date_it"], "06/06/2025")
+            self.assertEqual(bank["amount_display"], "164,02 €")
+            self.assertIn("/browse/bank_transactions", bank["url"])
+            self.assertIn("bank_id=", bank["url"])
+            paypal = next(r for r in rows if r["source"] == STATEMENT_PAYPAL)
+            self.assertIn("resume_id=", paypal["url"])
+
+    def test_prefixed_query_finds_plain_reg(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            self._seed(conn)
+            rows = search_statement_rows_by_reg(conn, "P186")
+            conn.close()
+            self.assertEqual(len(rows), 2)
+
+    def test_no_match_returns_empty(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            self._seed(conn)
+            self.assertEqual(search_statement_rows_by_reg(conn, "12345"), [])
+            self.assertEqual(search_statement_rows_by_reg(conn, ""), [])
+            conn.close()
+
+
+class TestCreatePnNoteFromBank(unittest.TestCase):
+    def test_creates_note_and_sets_reg_iva(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            conn.execute(
+                """
+                INSERT INTO bank_transactions (
+                  row_hash, imported_at, booking_date, description, credit, debit, reg_iva
+                ) VALUES (
+                  'b-pn1', 'x', '2026-03-15',
+                  'BONIFICO DA MARIO ROSSI DA BPM', 84.90, NULL, NULL
+                )
+                """
+            )
+            bank_id = int(conn.execute("SELECT id FROM bank_transactions").fetchone()[0])
+            note_id, progressive = create_pn_note_from_bank(
+                conn,
+                bank_id,
+                notes="Cliente non trovato in Shopify; verificare F24.",
+            )
+            conn.commit()
+            note = conn.execute(
+                "SELECT note_date, amount, statement_source, reg_pn, notes FROM pn_notes WHERE id = ?",
+                (note_id,),
+            ).fetchone()
+            bank = conn.execute(
+                "SELECT reg_iva, reconcile_ref, report_note FROM bank_transactions WHERE id = ?",
+                (bank_id,),
+            ).fetchone()
+            conn.close()
+            self.assertEqual(note[0], "2026-03-15")
+            self.assertAlmostEqual(float(note[1]), 84.90, places=2)
+            self.assertEqual(note[2], STATEMENT_BANK)
+            self.assertEqual(str(note[3]), progressive)
+            self.assertIn("Cliente non trovato", note[4])
+            self.assertEqual(str(bank[0]), progressive)
+            self.assertEqual(str(bank[1]), f"PN:{note_id}")
+            self.assertEqual(str(bank[2]), f"Nota PN {progressive}")
+
+    def test_rejects_when_reg_iva_already_set(self):
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            conn.execute(
+                """
+                INSERT INTO bank_transactions (
+                  row_hash, imported_at, booking_date, description, credit, debit, reg_iva
+                ) VALUES (
+                  'b-pn2', 'x', '2026-03-15',
+                  'BONIFICO DA MARIO ROSSI DA BPM', 10.0, NULL, '42'
+                )
+                """
+            )
+            bank_id = int(conn.execute("SELECT id FROM bank_transactions").fetchone()[0])
+            # Reg già presente ma senza nota: crea la nota riusando 42.
+            note_id, progressive = create_pn_note_from_bank(
+                conn, bank_id, notes="collegata a reg esistente"
+            )
+            conn.commit()
+            self.assertEqual(progressive, "42")
+            bank = conn.execute(
+                "SELECT reg_iva FROM bank_transactions WHERE id = ?", (bank_id,)
+            ).fetchone()
+            self.assertEqual(str(bank[0]), "42")
+            # Seconda volta: nota già collegata → errore.
+            with self.assertRaises(ValueError):
+                create_pn_note_from_bank(conn, bank_id, notes="x")
+            conn.close()
+
+    def test_creates_from_paypal_and_card(self):
+        from tiktok_shopify_reconcile.pn_notes import (
+            STATEMENT_CARD,
+            STATEMENT_PAYPAL,
+            create_pn_note_from_statement,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            conn = sqlite3.connect(Path(td) / "test.db")
+            ensure_extended_schema(conn)
+            conn.execute(
+                """
+                INSERT INTO paypal_transactions (
+                  paypal_transaction_id, row_hash, booking_date, description,
+                  credit, debit, imported_at
+                ) VALUES ('pp-pn1', 'pp1', '2026-04-01', 'Incasso ordine', 55.0, 0, 'x')
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO credit_card_transactions (
+                  row_hash, card_reference, operation_date, booking_date,
+                  amount_eur, debit, credit, source_file, imported_at
+                ) VALUES ('cc1', 'card1', '2026-05-10', '2026-05-11', 12.5, 12.5, 0, 'f.csv', 'x')
+                """
+            )
+            pp_id = int(conn.execute("SELECT id FROM paypal_transactions").fetchone()[0])
+            cc_id = int(
+                conn.execute("SELECT id FROM credit_card_transactions").fetchone()[0]
+            )
+            n1, p1 = create_pn_note_from_statement(
+                conn, "paypal", pp_id, notes="PayPal check"
+            )
+            n2, p2 = create_pn_note_from_statement(
+                conn, "card", cc_id, notes="Carta check"
+            )
+            conn.commit()
+            pp = conn.execute(
+                "SELECT reg_iva FROM paypal_transactions WHERE id = ?", (pp_id,)
+            ).fetchone()
+            cc = conn.execute(
+                "SELECT reg_iva FROM credit_card_transactions WHERE id = ?", (cc_id,)
+            ).fetchone()
+            notes = {
+                r[0]: r[1]
+                for r in conn.execute(
+                    "SELECT id, statement_source FROM pn_notes"
+                ).fetchall()
+            }
+            conn.close()
+            self.assertEqual(str(pp[0]), p1)
+            self.assertEqual(str(cc[0]), p2)
+            self.assertEqual(notes[n1], STATEMENT_PAYPAL)
+            self.assertEqual(notes[n2], STATEMENT_CARD)
+
+    def test_delete_clears_statement_links(self):
+        from tiktok_shopify_reconcile.pn_notes import delete_pn_note
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            conn = sqlite3.connect(root / "test.db")
+            ensure_extended_schema(conn)
+            conn.execute(
+                """
+                INSERT INTO bank_transactions (
+                  row_hash, imported_at, booking_date, description, credit, debit
+                ) VALUES (
+                  'b-del', 'x', '2026-06-01',
+                  'BONIFICO DA TEST DA BPM', 20.0, NULL
+                )
+                """
+            )
+            bank_id = int(conn.execute("SELECT id FROM bank_transactions").fetchone()[0])
+            note_id, progressive = create_pn_note_from_bank(
+                conn, bank_id, notes="da cancellare"
+            )
+            conn.commit()
+            self.assertTrue(delete_pn_note(conn, note_id, root))
+            conn.commit()
+            bank = conn.execute(
+                "SELECT reg_iva, reconcile_ref, report_note FROM bank_transactions WHERE id = ?",
+                (bank_id,),
+            ).fetchone()
+            left = conn.execute(
+                "SELECT COUNT(*) FROM pn_notes WHERE id = ?", (note_id,)
+            ).fetchone()[0]
+            conn.close()
+            self.assertEqual(left, 0)
+            self.assertFalse(str(bank[0] or "").strip())
+            self.assertFalse(str(bank[1] or "").strip())
+            self.assertFalse(str(bank[2] or "").strip())
+
+    def test_create_from_shopify_order_and_delete(self):
+        from tiktok_shopify_reconcile.database import ensure_shopify_table
+        from tiktok_shopify_reconcile.pn_notes import (
+            create_pn_note_from_shopify_order,
+            delete_pn_note,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            conn = sqlite3.connect(root / "test.db")
+            ensure_extended_schema(conn)
+            ensure_shopify_table(conn)
+            conn.execute(
+                """
+                INSERT INTO shopify_orders (
+                  shopify_order_id, order_name, order_label, total_sales,
+                  financial_status, payment_method, paid_at, order_date, imported_at
+                ) VALUES (
+                  9991, '#9991', '#9991', 122.0,
+                  'paid', 'manual', '2026-07-01', '2026-07-01', 'x'
+                )
+                """
+            )
+            note_id, progressive = create_pn_note_from_shopify_order(
+                conn, 9991, notes="non trovato in banca"
+            )
+            conn.commit()
+            reg = conn.execute(
+                "SELECT reg_iva FROM shopify_orders WHERE shopify_order_id = 9991"
+            ).fetchone()[0]
+            self.assertEqual(str(reg), progressive)
+            notes = conn.execute(
+                "SELECT notes FROM pn_notes WHERE id = ?", (note_id,)
+            ).fetchone()[0]
+            self.assertIn("shopify:9991", notes)
+            self.assertTrue(delete_pn_note(conn, note_id, root))
+            conn.commit()
+            reg2 = conn.execute(
+                "SELECT reg_iva FROM shopify_orders WHERE shopify_order_id = 9991"
+            ).fetchone()[0]
+            self.assertFalse(str(reg2 or "").strip())
+            conn.close()
 
 
 if __name__ == "__main__":

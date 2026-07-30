@@ -1,0 +1,231 @@
+{% extends "base.html" %}
+{% block title %}Report incassi · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Report incassi</h1>
+  <p class="muted">
+    Estratto per il commercialista: movimenti completi (incassi e uscite), provider di pagamento,
+    numeri REGIVA suggeriti (senza prefisso), commissioni previste e Note PN
+    (Reg PN + testo Nota PN anche nell'export CSV).
+    Il tab <strong>Senza incasso</strong> elenca i corrispettivi bonifico/manual senza traccia banca
+    (ex lista del registro), con creazione Note PN.
+    Se un ordine collegato non ha ricevuta in indice (es. ordine dicembre in incasso gennaio), compare in
+    <strong>ordini senza ricevuta</strong>: genera il PDF da
+    <a href="{{ work_year_receipts_url }}">Ricevute REGIVA</a> o importa l'archivio FAT dalla
+    <a href="/">home</a>.
+  </p>
+  {% if canale == 'mancanti' %}
+  <p class="muted">
+    Anno ordini: <strong>{{ mancanti_year }}</strong>
+    {% if work_year %}(anno di lavoro in header){% endif %}.
+    Ordini bonifico/manual senza SH:/SP: in banca — create una Nota PN o riconciliate sull'estratto.
+  </p>
+  {% elif work_year_filter_active %}
+  <p class="muted">
+    Anno di lavoro dalla home: <strong>{{ work_year }}</strong> — il report mostra solo i movimenti
+    contabili del {{ from_date }} al {{ to_date }}.
+    Cambio anno in header → riparte da 01/01–31/12 del nuovo anno.
+    <a href="{{ mostra_tutti_url }}" class="bank-link-soft">Mostra tutti gli anni</a>
+  </p>
+  {% elif mostra_tutti_active %}
+  <p class="muted">
+    Filtro anno di lavoro disattivato — tutti gli anni visibili.
+    {% if work_year %}
+    <a href="{{ reset_url }}" class="bank-link-soft">Solo anno {{ work_year }}</a>
+    {% endif %}
+  </p>
+  {% elif work_year %}
+  <p class="muted">
+    Anno di lavoro <strong>{{ work_year }}</strong> impostato in header; imposta le date o usa
+    <em>Anno intero</em> per limitare il report a quell'anno.
+  </p>
+  {% endif %}
+
+  {% if flash_gmr %}
+  <p class="ok">{{ flash_gmr }}</p>
+  {% endif %}
+  {% if flash_gmr_err %}
+  <p class="err">{{ flash_gmr_err }}</p>
+  {% endif %}
+
+  <nav style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.75rem;">
+    <a href="{{ tab_urls.bank }}" class="bank-link-soft"{% if canale == 'bank' %} style="font-weight:700;"{% endif %}>Banca</a>
+    <a href="{{ tab_urls.paypal }}" class="bank-link-soft"{% if canale == 'paypal' %} style="font-weight:700;"{% endif %}>PayPal</a>
+    <a href="{{ tab_urls.card }}" class="bank-link-soft"{% if canale == 'card' %} style="font-weight:700;"{% endif %}>Carta</a>
+    <a href="{{ tab_urls.mancanti }}" class="bank-link-soft"{% if canale == 'mancanti' %} style="font-weight:700;"{% endif %}>Senza incasso</a>
+  </nav>
+
+  <div class="bank-toolbar" style="display:flex; flex-direction:column; gap:0.5rem; align-items:flex-start;">
+    <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+      <form method="get" action="/report/incassi" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+        <input type="hidden" name="canale" value="{{ canale }}" />
+        {% if canale != 'mancanti' %}
+        <input type="hidden" name="apply_filter" value="1" />
+        <label for="from_date">Da</label>
+        <input id="from_date" type="date" name="from_date" value="{{ from_date }}" class="bank-input-light" />
+        <label for="to_date">A</label>
+        <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
+        {% endif %}
+        <label for="q">Ricerca</label>
+        <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:320px;" />
+        <button type="submit" class="bank-btn-soft">Filtra</button>
+        {% if canale != 'mancanti' %}
+        <a href="{{ reset_url }}" class="bank-link-soft" title="Ripristina 01/01–31/12 dell'anno in header">Anno intero</a>
+        {% endif %}
+      </form>
+    </div>
+    <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+      <a href="{{ export_url }}" class="bank-btn-soft">Esporta CSV</a>
+      {% if canale != 'mancanti' and missing_receipt_count > 0 %}
+      <form
+        method="post"
+        action="/report/incassi/generate-missing-receipts?canale={{ canale | urlencode }}{% if q %}&amp;q={{ q | urlencode }}{% endif %}"
+        style="margin:0;"
+        class="js-wait-form js-report-incassi-generate-missing"
+        data-wait-message="Generazione ricevute mancanti…"
+        onsubmit="return confirm('Generare {{ missing_receipt_count }} ricevuta/e mancante/i per gli ordini nel filtro corrente?');"
+      >
+        <button type="submit" class="bank-btn-soft">Genera ricevute mancanti ({{ missing_receipt_count }})</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <p class="muted">
+    {{ rows | length }} {% if canale == 'mancanti' %}ordini senza incasso{% else %}righe{% endif %}
+    {% if canale == 'mancanti' %}
+    · anno <strong>{{ mancanti_year }}</strong>
+    {% elif work_year_filter_active %}
+    {% if custom_filter %}· filtro personalizzato{% else %}· anno <strong>{{ work_year }}</strong>{% endif %}
+    ({{ from_date }} – {{ to_date }})
+    {% elif mostra_tutti_active %}
+    · tutti gli anni{% if from_date or to_date %} ({{ from_date }} – {{ to_date }}){% endif %}
+    {% endif %}
+  </p>
+
+  <div class="report-incassi-table-wrap">
+    <table class="report-incassi-table" data-col-table-id="report-incassi-{{ canale }}">
+      <thead>
+        <tr>
+          {% for key, label in columns %}
+          <th class="report-incassi-col-{{ key }}{% if key == 'progressivo' %} report-incassi-sticky-col{% endif %}">{{ label }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in rows %}
+        <tr>
+          {% for key, label in columns %}
+          {% if key == 'reg_pn' and canale == 'mancanti' %}
+          <td class="report-incassi-col-reg_pn">
+            {% include "report_incassi_mancanti_reg_pn_cell.html" %}
+          </td>
+          {% elif key == 'reg_pn' %}
+          <td class="report-incassi-col-reg_pn">
+            {% include "report_incassi_reg_pn_cell.html" %}
+          </td>
+          {% elif key == 'order_label' and canale == 'mancanti' %}
+          <td class="report-incassi-col-order_label">
+            <a href="/shopify/order/{{ row.shopify_order_id }}">{{ row.order_label }}</a>
+          </td>
+          {% else %}
+          {% set val = row.get(key) %}
+          {% set truncate = key in ('regiva_suggest', 'ordini', 'ordini_senza_ricevuta', 'description', 'pn_note') %}
+          <td
+            class="report-incassi-col-{{ key }}{% if truncate %} report-incassi-cell-truncate{% endif %}{% if key == 'progressivo' %} report-incassi-sticky-col{% endif %}{% if key == 'ordini_senza_ricevuta' and val %} muted{% endif %}"
+            {% if truncate and val %}title="{{ val }}"{% endif %}
+          >
+            {% if key == 'totale' and val is not none %}
+              € {{ "%.2f"|format(val)|replace(".", ",") }}
+            {% elif key == 'regiva_number' %}
+              {{ val if val is not none else "—" }}
+            {% else %}
+              {{ val if val is not none else "" }}
+            {% endif %}
+          </td>
+          {% endif %}
+          {% endfor %}
+        </tr>
+      {% else %}
+        <tr>
+          <td colspan="{{ columns|length }}" class="muted">
+            {% if canale == 'mancanti' %}
+            Nessun ordine bonifico senza incasso per l'anno {{ mancanti_year }}.
+            {% else %}
+            Nessun movimento nel filtro corrente.
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<style>
+  .report-incassi-table-wrap {
+    overflow-x: auto;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+  .report-incassi-table {
+    width: max-content;
+    min-width: 100%;
+    font-size: 0.8125rem;
+  }
+  .report-incassi-table th,
+  .report-incassi-table td {
+    padding: 0.2rem 0.35rem;
+  }
+  .report-incassi-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: #f0f0f2;
+    white-space: nowrap;
+  }
+  .report-incassi-sticky-col {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: #fff;
+    box-shadow: 1px 0 0 #ddd;
+  }
+  .report-incassi-table thead .report-incassi-sticky-col {
+    z-index: 3;
+    background: #f0f0f2;
+  }
+  .report-incassi-cell-truncate {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: top;
+  }
+  .report-incassi-col-regiva_suggest { max-width: 5.5rem; }
+  .report-incassi-col-ordini { max-width: 6.5rem; }
+  .report-incassi-col-ordini_senza_ricevuta { max-width: 7rem; font-size: 0.78rem; }
+  .report-incassi-col-description { max-width: 9rem; }
+  .report-incassi-col-pn_note { max-width: 10rem; }
+  .report-incassi-col-provider,
+  .report-incassi-col-fee_eur,
+  .report-incassi-col-debit,
+  .report-incassi-col-credit,
+  .report-incassi-col-progressivo,
+  .report-incassi-col-data_contabile,
+  .report-incassi-col-data_valuta {
+    white-space: nowrap;
+  }
+  .report-incassi-col-reg_pn {
+    white-space: nowrap;
+  }
+  .report-incassi-reg-pn-cell {
+    display: inline-flex;
+    gap: 0.35rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .report-incassi-reg-pn-num {
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+{% endblock %}

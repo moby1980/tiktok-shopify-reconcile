@@ -32,6 +32,9 @@
   {% if cc_import_msg %}
   <p class="ok">{{ cc_import_msg }}</p>
   {% endif %}
+  {% if cc_import_err %}
+  <p class="err">{{ cc_import_err }}</p>
+  {% endif %}
 
   <form id="cc-refs-form" method="post" action="/credit-card/update-refs-bulk" class="js-wait-form js-unsaved-guard" data-wait-message="Salvataggio reg PN…">
     <input type="hidden" name="page" value="{{ page }}" />
@@ -79,6 +82,7 @@
             <td>{{ row.currency_original or "" }}</td>
             <td>{{ row.amount_original if row.amount_original is not none else "" }}</td>
             <td class="bank-ref-col">
+              {% set pn_statement_source = "card" %}
               {% include "reg_pn_cell.html" %}
             </td>
           </tr>

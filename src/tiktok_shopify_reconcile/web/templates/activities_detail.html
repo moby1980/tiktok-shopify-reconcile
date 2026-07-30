@@ -31,15 +31,23 @@
     <button type="submit" class="bank-btn-soft">Salva</button>
   </form>
 
-  <div class="activity-status-actions">
+    <div class="activity-status-actions">
     {% if activity.status == 'nuovo' %}
     <form method="post" action="/attivita/{{ activity.id }}/status"><input type="hidden" name="status" value="in_corso" /><button type="submit" class="bank-btn-soft">Inizia lavoro</button></form>
     {% elif activity.status == 'in_corso' %}
     <form method="post" action="/attivita/{{ activity.id }}/status"><input type="hidden" name="status" value="terminato" /><button type="submit" class="bank-btn-soft">Segna terminata</button></form>
-    <form method="post" action="/attivita/{{ activity.id }}/status"><input type="hidden" name="status" value="nuovo" /><button type="submit" class="bank-link-soft">Torna a nuovo</button></form>
+    <form method="post" action="/attivita/{{ activity.id }}/status"><input type="hidden" name="status" value="nuovo" /><button type="submit" class="bank-btn-soft">Torna a nuovo</button></form>
     {% else %}
-    <form method="post" action="/attivita/{{ activity.id }}/status"><input type="hidden" name="status" value="in_corso" /><button type="submit" class="bank-link-soft">Riapri (in corso)</button></form>
+    <form method="post" action="/attivita/{{ activity.id }}/status"><input type="hidden" name="status" value="in_corso" /><button type="submit" class="bank-btn-soft">Riapri (in corso)</button></form>
     {% endif %}
+    <form
+      method="post"
+      action="/attivita/{{ activity.id }}/delete"
+      onsubmit="return confirm('Eliminare definitivamente questa attività (note, reminder e allegati)?');"
+    >
+      <input type="hidden" name="next_url" value="/attivita" />
+      <button type="submit" class="bank-btn-soft activity-btn--danger">Elimina</button>
+    </form>
   </div>
 
   <dl class="activity-meta muted">
@@ -332,6 +340,12 @@
   .activity-note-toolbar { margin: 0; }
   .activity-status-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
   .activity-status-actions form { margin: 0; }
+  .activity-btn--danger {
+    color: #b91c1c;
+    border-color: #fca5a5;
+    background: #fef2f2;
+  }
+  .activity-btn--danger:hover { background: #fee2e2; }
   .activity-meta {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));

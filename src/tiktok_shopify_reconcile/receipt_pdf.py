@@ -6,6 +6,7 @@ from tiktok_shopify_reconcile.receipt_build import (
     FORFETTARIO_FOOTER_IT,
     VAT_FACTOR,
     ReceiptDocument,
+    format_invoice_regiva_reference,
     is_switzerland,
     receipt_text,
 )
@@ -342,7 +343,11 @@ def write_receipt_pdf_2026(path: Path, doc: ReceiptDocument) -> None:
     )
 
     issuer = doc.issuer
-    text = receipt_text(doc.lang, country=doc.billing_country)
+    text = receipt_text(
+        doc.lang,
+        country=doc.billing_country,
+        document_kind=doc.document_kind,
+    )
     styles = getSampleStyleSheet()
     small = ParagraphStyle("small", parent=styles["Normal"], fontSize=9, leading=11)
     bold = ParagraphStyle("bold", parent=small, fontName="Helvetica-Bold")
@@ -366,11 +371,22 @@ def write_receipt_pdf_2026(path: Path, doc: ReceiptDocument) -> None:
         fontName="Helvetica-Bold",
         leading=22,
     )
+    doc_number = (doc.document_number_display or "").strip() or str(doc.regiva_number)
+    meta_rows: list[list] = [
+        [text.meta_receipt, doc_number, text.meta_date, doc.order_date_display],
+        [text.meta_paid_with, pay_label, text.meta_order, doc.order_label],
+    ]
+    if doc.document_kind == "invoice":
+        meta_rows.append(
+            [
+                text.meta_regiva_ref,
+                format_invoice_regiva_reference(doc.regiva_number, doc.regiva_year),
+                "",
+                "",
+            ]
+        )
     meta = Table(
-        [
-            [text.meta_receipt, str(doc.regiva_number), text.meta_date, doc.order_date_display],
-            [text.meta_paid_with, pay_label, text.meta_order, doc.order_label],
-        ],
+        meta_rows,
         colWidths=[28 * mm, 52 * mm, 22 * mm, 58 * mm],
     )
     meta.setStyle(
@@ -384,20 +400,21 @@ def write_receipt_pdf_2026(path: Path, doc: ReceiptDocument) -> None:
             ]
         )
     )
-    header = Table(
-        [[Paragraph("NIXXIS", brand_style), meta]],
-        colWidths=[30 * mm, 150 * mm],
-    )
-    header.setStyle(
+    meta_block = Table([[meta, ""]], colWidths=[party_w, party_w])
+    meta_block.setStyle(
         TableStyle(
             [
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LEFTPADDING", (0, 0), (0, 0), 0),
-                ("RIGHTPADDING", (0, 0), (0, 0), 4),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
             ]
         )
     )
-    story.append(header)
+    story.append(Paragraph("NIXXIS", brand_style))
+    story.append(Spacer(1, 7 * mm))
+    story.append(meta_block)
     story.append(Spacer(1, 4 * mm))
 
     issuer_html = (
@@ -407,8 +424,17 @@ def write_receipt_pdf_2026(path: Path, doc: ReceiptDocument) -> None:
     )
     cust_lines = _customer_lines_for_pdf(doc.customer_lines)
     customer_html = "<br/>".join(cust_lines)
-    if not is_switzerland(doc.billing_country):
+    vat_val = (doc.customer_vat or "").strip()
+    if vat_val:
+        customer_html += f"<br/>{text.vat_label}: {vat_val}"
+    elif not is_switzerland(doc.billing_country):
         customer_html += f"<br/>{text.vat_label}:<br/>"
+    pec_val = (doc.customer_pec or "").strip()
+    if pec_val:
+        customer_html += f"<br/>PEC: {pec_val}"
+    sdi_val = (doc.customer_codice_univoco or "").strip()
+    if sdi_val:
+        customer_html += f"<br/>Codice univoco: {sdi_val}"
 
     parties = Table(
         [
