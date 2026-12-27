@@ -160,7 +160,7 @@ RECEIPT_TEXT_EN = ReceiptText(
     bank_iban_label="IBAN",
     bank_bic_label="BIC/SWIFT",
     discount_word="discount",
-    shipping_word="Shipping",
+    shipping_word="Shipment",
     order_total_word="Order (total)",
     col_total="Total €",
 )
@@ -595,7 +595,12 @@ def build_receipt_lines(
     ship_gross = shipping_amount if shipping_amount and shipping_amount > 0 else 0.0
     if ship_gross > 0:
         ship_net, _ = gross_to_net_and_vat(ship_gross)
-        desc = (shipping_method or "").strip() or text.shipping_word
+        method = (shipping_method or "").strip()
+        # Shopify "Economy" → etichetta documento generica (Shipment / Spedizione).
+        if not method or method.casefold() == "economy":
+            desc = text.shipping_word
+        else:
+            desc = method
         out.append(
             ReceiptLine(
                 description=desc,

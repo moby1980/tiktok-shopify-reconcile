@@ -3,7 +3,7 @@
 {% block content %}
 <div class="card">
   <h1>Carica export</h1>
-  <p class="muted">Serve <strong>almeno uno</strong> tra Shopify (CSV ordini), TikTok (.xlsx reddito o CSV «Tutti ordini»), Klarna (CSV settlement), <strong>estratto conto banca</strong> (PDF Banca Sella) o <strong>carta di credito</strong> (Excel ListaMovimentiCarta). Gli altri sono opzionali. I record già nel database vengono <strong>aggiornati</strong> o saltati secondo la fonte.</p>
+  <p class="muted">Serve <strong>almeno uno</strong> tra Shopify (CSV ordini), TikTok (.xlsx reddito o CSV «Tutti ordini»), Klarna (CSV settlement), <strong>estratto conto banca</strong> (PDF Banca Sella) o <strong>carta di credito</strong> (Excel ListaMovimentiCarta). Gli altri sono opzionali. I record già nel database vengono <strong>aggiornati</strong> o saltati secondo la fonte. I file originali restano come storico in questa pagina.</p>
   <p class="muted">Per un file <strong>income TikTok</strong> standard (.xlsx) puoi lasciare i valori suggeriti qui sotto: <code>Order details</code>, <code>Payments</code>, <code>Payment completion date</code>, <code>Payment amount</code>. Compila <code>Order ID</code> solo se il foglio <code>Payments</code> contiene davvero quella colonna.</p>
   <form action="/upload" method="post" enctype="multipart/form-data" class="upload-form js-wait-form" data-wait-message="Import file in corso…">
     <label>Shopify CSV (opz.) <input type="file" name="shopify" accept=".csv,text/csv" /></label>
@@ -35,5 +35,6 @@
     <label>Anno ordini Shopify <input type="number" name="order_year" value="0" min="0" step="1" /> <span class="muted">(<strong>0</strong> = tutti gli anni; es. <strong>2025</strong> solo quell’anno)</span></label>
     <button type="submit">Importa</button>
   </form>
+  {% include "source_files_panel.html" %}
 </div>
 {% endblock %}

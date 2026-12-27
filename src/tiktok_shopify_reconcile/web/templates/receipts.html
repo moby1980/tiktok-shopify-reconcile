@@ -70,6 +70,12 @@
     <a href="/receipts?page_size={{ page_size }}&amp;nocookie=1" class="bank-link-soft">Azzera filtri</a>
     <a href="/browse/shopify_orders" class="bank-link-soft">Ordini SH</a>
     <a href="/browse/receipts" class="bank-link-soft">Tabella DB</a>
+    <button
+      type="button"
+      class="bank-btn-soft js-receipt-export-zip-modal"
+      id="receipt-export-zip-modal"
+      title="Esporta PDF ricevute/fatture in ZIP"
+    >Prepara ZIP commercialista</button>
   </div>
   {% if work_year %}
   <p class="muted">Anno di lavoro (home): <strong>{{ work_year }}</strong>.</p>
@@ -166,11 +172,16 @@
             <a href="/receipts/pdf/{{ row.receipt_id }}" target="_blank" rel="noopener noreferrer">Apri</a>
             ·
             <a href="/receipts/pdf/{{ row.receipt_id }}?download=1">Scarica</a>
+            {% if row.invoice_pdf_relpath and row.invoice_display %}
+            ·
+            <a href="/receipts/{{ row.receipt_id }}/invoice-pdf" target="_blank" rel="noopener noreferrer">Apri fattura {{ row.invoice_display }}</a>
+            {% endif %}
             {% else %}
             —
             {% endif %}
           </td>
           <td>
+            {% if row.billing_country %}<span class="muted" title="Paese">{{ row.billing_country }}</span>{% endif %}
             {% if row.receipt_id %}
             <form method="post" action="/receipts/generate" class="js-wait-form" data-wait-message="Rigenerazione PDF…" style="display:inline; margin:0;">
               <input type="hidden" name="shopify_order_id" value="{{ row.shopify_order_id }}" />
@@ -183,6 +194,14 @@
               {% if only_missing %}<input type="hidden" name="only_missing" value="1" />{% endif %}
               <button type="submit" class="bank-btn-soft" style="font-size:0.85rem; padding:0.2rem 0.5rem;">Rigenera</button>
             </form>
+            {% if not row.invoice_pdf_relpath %}
+            <button
+              type="button"
+              class="bank-btn-soft js-receipt-invoice-modal"
+              data-receipt-id="{{ row.receipt_id }}"
+              style="font-size:0.85rem; padding:0.2rem 0.5rem;"
+            >Fattura</button>
+            {% endif %}
             {% else %}
             <button
               type="submit"

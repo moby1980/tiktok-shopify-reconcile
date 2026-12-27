@@ -107,24 +107,33 @@ def _parse_amount(value: str | None) -> float | None:
         return None
 
 
-def next_reg_pn_number(conn: sqlite3.Connection, year: int) -> int:
+def next_reg_pn_number(
+    conn: sqlite3.Connection,
+    year: int,
+    *,
+    exclude_note_id: int | None = None,
+) -> int:
     """Prossimo progressivo Reg PN numerico per l'anno (riparte da 1 ogni anno).
 
     Considera solo ``reg_pn`` interamente numerici delle note con data in ``year``.
     Valori prefissati (es. ``P7``) o anomali non entrano nella sequenza.
+    Se ``exclude_note_id`` è valorizzato (nota in modifica/riassegnazione), quel
+    progressivo non conta: così svuotando 100 con max altri = 66 si ottiene 67.
     """
     ensure_extended_schema(conn)
     y = int(year)
-    row = conn.execute(
-        """
+    sql = """
         SELECT TRIM(reg_pn) AS reg_pn
         FROM pn_notes
         WHERE substr(note_date, 1, 4) = ?
           AND TRIM(COALESCE(reg_pn, '')) GLOB '[0-9]*'
           AND TRIM(COALESCE(reg_pn, '')) != ''
-        """,
-        (f"{y:04d}",),
-    ).fetchall()
+    """
+    params: list[object] = [f"{y:04d}"]
+    if exclude_note_id is not None:
+        sql += " AND id != ?"
+        params.append(int(exclude_note_id))
+    row = conn.execute(sql, params).fetchall()
     max_n = 0
     for (reg,) in row:
         s = str(reg or "").strip()
@@ -133,12 +142,149 @@ def next_reg_pn_number(conn: sqlite3.Connection, year: int) -> int:
     return max_n + 1
 
 
-def next_reg_pn_for_date(conn: sqlite3.Connection, note_date: str) -> str:
+def next_reg_pn_for_date(
+    conn: sqlite3.Connection,
+    note_date: str,
+    *,
+    exclude_note_id: int | None = None,
+) -> str:
     """Progressivo suggerito (stringa) in base all'anno della data nota."""
     nd = _normalize_date(note_date)
     if not nd:
         raise ValueError("Data obbligatoria per il progressivo Reg PN.")
-    return str(next_reg_pn_number(conn, int(nd[:4])))
+    return str(
+        next_reg_pn_number(
+            conn, int(nd[:4]), exclude_note_id=exclude_note_id
+        )
+    )
+
+
+def resolve_reg_pn_from_form(
+    conn: sqlite3.Connection,
+    *,
+    note_date: str | None,
+    reg_pn: str | None,
+    reassign_if_empty: bool = True,
+    exclude_note_id: int | None = None,
+) -> str | None:
+    """Valore Reg PN da form: se vuoto e ``reassign_if_empty``, prossimo progressivo."""
+    reg = (reg_pn or "").strip()
+    if reg:
+        return reg
+    if not reassign_if_empty:
+        return None
+    nd = _normalize_date(note_date or "")
+    if not nd:
+        raise ValueError("Data obbligatoria per riassegnare il progressivo Reg PN.")
+    return next_reg_pn_for_date(conn, nd, exclude_note_id=exclude_note_id)
+
+
+def propagate_pn_note_reg_to_links(
+    conn: sqlite3.Connection,
+    note_id: int,
+    *,
+    old_reg: str | None,
+    new_reg: str,
+) -> int:
+    """Propaga il nuovo Reg PN su estratti (e ordine Shopify) collegati alla nota."""
+    ensure_extended_schema(conn)
+    nid = int(note_id)
+    new = (new_reg or "").strip()
+    if not new:
+        return 0
+    old = (old_reg or "").strip()
+    if old == new:
+        return 0
+    refs = (f"PN:{nid}", f"YT:{nid}", f"PP:{nid}")
+    old_report = f"Nota PN {old}" if old else None
+    new_report = f"Nota PN {new}"
+    updated = 0
+    for table in STATEMENT_TABLES:
+        if old and old_report:
+            cur = conn.execute(
+                f"""
+                UPDATE {table}
+                SET reg_iva = ?,
+                    report_note = CASE
+                      WHEN TRIM(COALESCE(report_note, '')) = ? THEN ?
+                      WHEN TRIM(COALESCE(reconcile_ref, '')) IN (?, ?, ?)
+                           AND (
+                             TRIM(COALESCE(report_note, '')) = ''
+                             OR TRIM(COALESCE(report_note, '')) LIKE 'Nota PN %'
+                           )
+                      THEN ?
+                      ELSE report_note
+                    END,
+                    reconcile_ref = COALESCE(NULLIF(TRIM(reconcile_ref), ''), ?)
+                WHERE TRIM(COALESCE(reconcile_ref, '')) IN (?, ?, ?)
+                   OR TRIM(COALESCE(reg_iva, '')) = ?
+                """,
+                (
+                    new,
+                    old_report,
+                    new_report,
+                    *refs,
+                    new_report,
+                    f"PN:{nid}",
+                    *refs,
+                    old,
+                ),
+            )
+        else:
+            cur = conn.execute(
+                f"""
+                UPDATE {table}
+                SET reg_iva = ?,
+                    report_note = CASE
+                      WHEN TRIM(COALESCE(reconcile_ref, '')) IN (?, ?, ?)
+                           AND (
+                             TRIM(COALESCE(report_note, '')) = ''
+                             OR TRIM(COALESCE(report_note, '')) LIKE 'Nota PN %'
+                           )
+                      THEN ?
+                      ELSE report_note
+                    END,
+                    reconcile_ref = COALESCE(NULLIF(TRIM(reconcile_ref), ''), ?)
+                WHERE TRIM(COALESCE(reconcile_ref, '')) IN (?, ?, ?)
+                """,
+                (new, *refs, new_report, f"PN:{nid}", *refs),
+            )
+        updated += int(cur.rowcount or 0)
+
+    note_text = ""
+    got = conn.execute(
+        "SELECT COALESCE(notes, '') FROM pn_notes WHERE id = ?", (nid,)
+    ).fetchone()
+    if got:
+        note_text = str(got[0] or "")
+    oid_m = re.search(r"shopify:(\d+)", note_text, re.IGNORECASE)
+    if oid_m:
+        oid = int(oid_m.group(1))
+        if old:
+            cur = conn.execute(
+                """
+                UPDATE shopify_orders
+                SET reg_iva = ?
+                WHERE shopify_order_id = ?
+                  AND (
+                    TRIM(COALESCE(reg_iva, '')) = ?
+                    OR TRIM(COALESCE(reg_iva, '')) = ''
+                  )
+                """,
+                (new, oid, old),
+            )
+        else:
+            cur = conn.execute(
+                """
+                UPDATE shopify_orders
+                SET reg_iva = ?
+                WHERE shopify_order_id = ?
+                  AND TRIM(COALESCE(reg_iva, '')) = ''
+                """,
+                (new, oid),
+            )
+        updated += int(cur.rowcount or 0)
+    return updated
 
 
 def create_pn_note(
@@ -963,6 +1109,34 @@ def statement_row_amount(
     return None
 
 
+def shopify_order_marker(shopify_order_id: int, order_label: str) -> str:
+    lbl = (order_label or "").strip() or f"#{int(shopify_order_id)}"
+    return f"[corrispettivo senza incasso · shopify:{int(shopify_order_id)} · {lbl}]"
+
+
+_SHOPIFY_ORDER_MARKER_RE = re.compile(
+    r"\[corrispettivo senza incasso · shopify:\d+[^\]]*\]",
+    re.IGNORECASE,
+)
+
+
+def strip_shopify_order_marker(notes: str | None) -> str:
+    """Rimuove il marker ordine dalle note (per edit in modale / aggiornamento)."""
+    text = (notes or "").strip()
+    if not text:
+        return ""
+    cleaned = _SHOPIFY_ORDER_MARKER_RE.sub("", text)
+    return "\n".join(line for line in cleaned.splitlines() if line.strip()).strip()
+
+
+def notes_with_shopify_order_marker(
+    notes: str | None, shopify_order_id: int, order_label: str
+) -> str:
+    marker = shopify_order_marker(shopify_order_id, order_label)
+    user_notes = strip_shopify_order_marker(notes)
+    return f"{user_notes}\n{marker}".strip() if user_notes else marker
+
+
 def create_pn_note_from_statement(
     conn: sqlite3.Connection,
     source_slug: str,
@@ -974,13 +1148,11 @@ def create_pn_note_from_statement(
     reg_pn: str | None = None,
     notes: str | None = None,
     next_year_flag: bool = False,
-) -> tuple[int, str]:
-    """Crea una nota PN da un movimento di estratto (banca/PayPal/carta).
+) -> tuple[int, str, bool]:
+    """Crea o aggiorna una nota PN da un movimento di estratto.
 
-    - Se la riga non ha ``reg_iva``: assegna il progressivo della nota.
-    - Se ha già ``reg_iva`` ma nessuna nota collegata: crea la nota con quel
-      progressivo (non lo sovrascrive).
-    - Se esiste già una nota per quel Reg PN: ``ValueError``.
+    Returns:
+        ``(note_id, progressive, created)`` — ``created`` è False se aggiornata.
     """
     ensure_extended_schema(conn)
     slug = normalize_statement_slug(source_slug)
@@ -1010,15 +1182,11 @@ def create_pn_note_from_statement(
     yraw = str(row[1] or "").strip()[:4]
     if yraw.isdigit():
         pref_year = int(yraw)
+    linked: int | None = None
     if existing_reg:
         linked = pn_note_ids_by_reg(
             conn, [existing_reg], preferred_year=pref_year
         ).get(existing_reg)
-        if linked:
-            raise ValueError(
-                f"Esiste già la nota PN per Reg «{existing_reg}». "
-                "Aprila dal badge PN."
-            )
     bdate = _normalize_date(note_date) or _normalize_date(str(row[1] or ""))
     if not bdate:
         raise ValueError("Data obbligatoria.")
@@ -1029,8 +1197,72 @@ def create_pn_note_from_statement(
         amt = statement_row_amount(
             credit=row[2], debit=row[3], amount_eur=amount_eur
         )
-    # Se la riga ha già un Reg PN, riusalo (salvo override form).
-    form_reg = (reg_pn or "").strip() or None
+    # None = campo assente (non toccare Reg); "" = esplicito vuoto → riassegna.
+    reg_field_set = reg_pn is not None
+    form_reg = (reg_pn or "").strip() or None if reg_field_set else None
+    created = True
+    if linked:
+        created = False
+        note_id = int(linked)
+        prev = get_pn_note(conn, note_id) or {}
+        old_reg = str(prev.get("reg_pn") or existing_reg or "").strip() or None
+        if not reg_field_set:
+            use_reg = old_reg
+        elif form_reg:
+            use_reg = form_reg
+        else:
+            # In modifica: Reg PN vuoto → riassegna progressivo (es. carla → 56).
+            use_reg = resolve_reg_pn_from_form(
+                conn,
+                note_date=bdate,
+                reg_pn="",
+                reassign_if_empty=True,
+                exclude_note_id=note_id,
+            )
+        update_pn_note(
+            conn,
+            note_id,
+            note_date=bdate,
+            amount=amt,
+            amount_set=True,
+            statement_source=source_code,
+            source_set=True,
+            reg_pn=use_reg or "",
+            notes=notes if notes is not None else "",
+            next_year_flag=next_year_flag,
+        )
+        progressive = str(use_reg or "").strip() or str(note_id)
+        if reg_field_set and (old_reg or "") != progressive:
+            propagate_pn_note_reg_to_links(
+                conn, note_id, old_reg=old_reg, new_reg=progressive
+            )
+            conn.execute(
+                f"""
+                UPDATE {table}
+                SET reg_iva = ?,
+                    reconcile_ref = COALESCE(NULLIF(TRIM(reconcile_ref), ''), ?),
+                    report_note = ?
+                WHERE id = ?
+                """,
+                (
+                    progressive,
+                    f"PN:{note_id}",
+                    f"Nota PN {progressive}",
+                    int(row_id),
+                ),
+            )
+        else:
+            conn.execute(
+                f"""
+                UPDATE {table}
+                SET reconcile_ref = COALESCE(NULLIF(TRIM(reconcile_ref), ''), ?),
+                    report_note = COALESCE(NULLIF(TRIM(report_note), ''), ?)
+                WHERE id = ?
+                """,
+                (f"PN:{note_id}", f"Nota PN {progressive}", int(row_id)),
+            )
+        return note_id, progressive, created
+
     use_reg = form_reg or (existing_reg or None)
     note_id = create_pn_note(
         conn,
@@ -1044,8 +1276,8 @@ def create_pn_note_from_statement(
     )
     stored = get_pn_note(conn, note_id) or {}
     progressive = str(stored.get("reg_pn") or "").strip() or str(note_id)
-    if existing_reg:
-        # Non toccare reg_iva; aggiorna solo note/report se vuoti.
+    if existing_reg and not form_reg:
+        # Prima creazione: reg riga già valorizzato e non cambiato dal form.
         conn.execute(
             f"""
             UPDATE {table}
@@ -1071,7 +1303,7 @@ def create_pn_note_from_statement(
                 int(row_id),
             ),
         )
-    return note_id, progressive
+    return note_id, progressive, created
 
 
 def create_pn_note_from_bank(
@@ -1084,8 +1316,8 @@ def create_pn_note_from_bank(
     reg_pn: str | None = None,
     notes: str | None = None,
     next_year_flag: bool = False,
-) -> tuple[int, str]:
-    """Compat: crea nota PN da movimento banca."""
+) -> tuple[int, str, bool]:
+    """Compat: crea/aggiorna nota PN da movimento banca."""
     return create_pn_note_from_statement(
         conn,
         "bank",
@@ -1099,11 +1331,6 @@ def create_pn_note_from_bank(
     )
 
 
-def shopify_order_marker(shopify_order_id: int, order_label: str) -> str:
-    lbl = (order_label or "").strip() or f"#{int(shopify_order_id)}"
-    return f"[corrispettivo senza incasso · shopify:{int(shopify_order_id)} · {lbl}]"
-
-
 def create_pn_note_from_shopify_order(
     conn: sqlite3.Connection,
     shopify_order_id: int,
@@ -1114,8 +1341,8 @@ def create_pn_note_from_shopify_order(
     reg_pn: str | None = None,
     notes: str | None = None,
     next_year_flag: bool = False,
-) -> tuple[int, str]:
-    """Crea nota PN da un ordine Shopify (corrispettivo senza incasso).
+) -> tuple[int, str, bool]:
+    """Crea o aggiorna nota PN da un ordine Shopify (corrispettivo senza incasso).
 
     Scrive il progressivo su ``shopify_orders.reg_iva`` e lascia un marker
     nelle note per scollegare in cancellazione.
@@ -1148,15 +1375,11 @@ def create_pn_note_from_shopify_order(
     yraw = (note_date or order_date or "")[:4]
     if yraw.isdigit():
         pref_year = int(yraw)
+    linked: int | None = None
     if existing_reg:
         linked = pn_note_ids_by_reg(
             conn, [existing_reg], preferred_year=pref_year
         ).get(existing_reg)
-        if linked:
-            raise ValueError(
-                f"Esiste già la nota PN per Reg «{existing_reg}». "
-                "Aprila dal badge PN."
-            )
     bdate = _normalize_date(note_date) or _normalize_date(order_date)
     if not bdate:
         raise ValueError("Data obbligatoria.")
@@ -1167,11 +1390,54 @@ def create_pn_note_from_shopify_order(
             amt = float(row[2]) if row[2] is not None else None
         except (TypeError, ValueError):
             amt = None
-    form_reg = (reg_pn or "").strip() or None
+    reg_field_set = reg_pn is not None
+    form_reg = (reg_pn or "").strip() or None if reg_field_set else None
+    full_notes = notes_with_shopify_order_marker(notes, oid, label)
+    created = True
+    if linked:
+        created = False
+        note_id = int(linked)
+        prev = get_pn_note(conn, note_id) or {}
+        old_reg = str(prev.get("reg_pn") or existing_reg or "").strip() or None
+        if not reg_field_set:
+            use_reg = old_reg
+        elif form_reg:
+            use_reg = form_reg
+        else:
+            use_reg = resolve_reg_pn_from_form(
+                conn,
+                note_date=bdate,
+                reg_pn="",
+                reassign_if_empty=True,
+                exclude_note_id=note_id,
+            )
+        update_pn_note(
+            conn,
+            note_id,
+            note_date=bdate,
+            amount=amt,
+            amount_set=True,
+            reg_pn=use_reg or "",
+            notes=full_notes,
+            next_year_flag=next_year_flag,
+        )
+        progressive = str(use_reg or "").strip() or str(note_id)
+        if reg_field_set and (old_reg or "") != progressive:
+            propagate_pn_note_reg_to_links(
+                conn, note_id, old_reg=old_reg, new_reg=progressive
+            )
+            conn.execute(
+                "UPDATE shopify_orders SET reg_iva = ? WHERE shopify_order_id = ?",
+                (progressive, oid),
+            )
+        elif not existing_reg:
+            conn.execute(
+                "UPDATE shopify_orders SET reg_iva = ? WHERE shopify_order_id = ?",
+                (progressive, oid),
+            )
+        return note_id, progressive, created
+
     use_reg = form_reg or (existing_reg or None)
-    marker = shopify_order_marker(oid, label)
-    user_notes = (notes or "").strip()
-    full_notes = f"{user_notes}\n{marker}".strip() if user_notes else marker
     note_id = create_pn_note(
         conn,
         note_date=bdate,
@@ -1184,9 +1450,9 @@ def create_pn_note_from_shopify_order(
     )
     stored = get_pn_note(conn, note_id) or {}
     progressive = str(stored.get("reg_pn") or "").strip() or str(note_id)
-    if not existing_reg:
+    if not existing_reg or form_reg:
         conn.execute(
             "UPDATE shopify_orders SET reg_iva = ? WHERE shopify_order_id = ?",
             (progressive, oid),
         )
-    return note_id, progressive
+    return note_id, progressive, created

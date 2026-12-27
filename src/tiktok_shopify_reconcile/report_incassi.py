@@ -532,6 +532,31 @@ def enrich_mancanti_pn_notes(
         r["pn_note"] = _strip_shopify_pn_marker(note.get("notes")) if note else ""
 
 
+def load_incasso_closure_summary(db_path: Path, year: int) -> dict[str, object]:
+    """Resoconto chiuso / non chiuso dei corrispettivi (ex Registro corrispettivi)."""
+    from tiktok_shopify_reconcile.registro_corrispettivi import (
+        load_registro_corrispettivi,
+        registro_corrispettivi_summary,
+    )
+
+    rows, stats = load_registro_corrispettivi(db_path, year)
+    base = registro_corrispettivi_summary(rows, stats)
+    senza = int(base.get("senza_incasso_count") or 0)
+    pn_giust = int(base.get("pn_giustificato_count") or 0)
+    total = int(base.get("count") or 0)
+    chiusi = max(0, total - senza)
+    return {
+        "year": year,
+        "count": total,
+        "chiusi_count": chiusi,
+        "senza_incasso_count": senza,
+        "pn_giustificato_count": pn_giust,
+        "total_eur": float(base.get("total_eur") or 0),
+        "invoices_count": int(base.get("invoices_count") or 0),
+        "months_with_data": int(base.get("months_with_data") or 0),
+    }
+
+
 def load_report_incassi_mancanti(
     db_path: Path,
     year: int,

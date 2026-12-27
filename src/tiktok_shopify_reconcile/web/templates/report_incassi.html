@@ -55,6 +55,59 @@
     <a href="{{ tab_urls.mancanti }}" class="bank-link-soft"{% if canale == 'mancanti' %} style="font-weight:700;"{% endif %}>Senza incasso</a>
   </nav>
 
+  {% if incasso_summary %}
+  <h2 style="margin:0.25rem 0 0.5rem; font-size:1.05rem;">Resoconto corrispettivi {{ incasso_summary.year }}</h2>
+  {% if incasso_summary.senza_incasso_count and incasso_summary.senza_incasso_count > 0 %}
+  <p class="shopify-incasso-banner">
+    <strong>{{ incasso_summary.senza_incasso_count }}</strong>
+    ordini bonifico ancora aperti (senza incasso) —
+    <a href="{{ tab_urls.mancanti }}">apri lista Senza incasso</a>
+  </p>
+  {% endif %}
+  <table class="browse-table" style="max-width:48rem; margin-bottom:1rem;">
+    <tbody>
+      <tr>
+        <th scope="row">Corrispettivi inclusi</th>
+        <td>{{ incasso_summary.count }}</td>
+      </tr>
+      <tr>
+        <th scope="row">Chiusi</th>
+        <td>
+          <span class="ok">{{ incasso_summary.chiusi_count }}</span>
+          {% if incasso_summary.pn_giustificato_count %}
+          <span class="muted">
+            (di cui {{ incasso_summary.pn_giustificato_count }} giustificati con Nota PN)
+          </span>
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th scope="row">Senza incasso (aperti)</th>
+        <td>
+          {% if incasso_summary.senza_incasso_count %}
+          <strong>{{ incasso_summary.senza_incasso_count }}</strong>
+          — <a href="{{ tab_urls.mancanti }}">apri lista</a>
+          {% else %}
+          <span class="ok">0</span>
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th scope="row">Totale corrispettivi</th>
+        <td>€ {{ "%.2f"|format(incasso_summary.total_eur)|replace(".", ",") }}</td>
+      </tr>
+      <tr>
+        <th scope="row">Mesi con dati</th>
+        <td>{{ incasso_summary.months_with_data }} / 12</td>
+      </tr>
+      <tr>
+        <th scope="row">Fatture emesse</th>
+        <td>{{ incasso_summary.invoices_count }}</td>
+      </tr>
+    </tbody>
+  </table>
+  {% endif %}
+
   <div class="bank-toolbar" style="display:flex; flex-direction:column; gap:0.5rem; align-items:flex-start;">
     <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
       <form method="get" action="/report/incassi" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">

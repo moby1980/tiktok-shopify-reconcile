@@ -3,14 +3,15 @@
     <input type="text" name="regiva_{{ row.id }}" value="{{ row.reg_iva }}" class="bank-input-light reg-pn-input{% if row.reg_iva and reg_pn_is_anomaly(row.reg_iva) %} reg-pn-input--anomaly{% endif %}" autocomplete="off" size="4" />
     {% if row.pn_note_id %}
     <input type="hidden" name="pn_note_{{ row.id }}" value="{{ row.pn_note_id }}" />
-    {# Stesso progressivo può comparire su più estratti (es. PayPal↔banca): una sola nota PN. #}
-    <a
-      href="/note-pn/{{ row.pn_note_id }}"
-      class="status-badge status-badge--nota_pn js-pn-note-modal"
-      data-note-id="{{ row.pn_note_id }}"
-      title="Nota PN {{ row.reg_iva }} (progressivo condiviso su più estratti se abbinati)"
-      aria-label="Apri nota PN {{ row.reg_iva }}"
-    >PN {{ row.reg_iva }}</a>
+    {# Badge apre la stessa modale create/update (upsert). Scheda completa dal link in modale. #}
+    <button
+      type="button"
+      class="status-badge status-badge--nota_pn js-pn-note-create-from-statement"
+      data-source="{{ pn_statement_source }}"
+      data-row-id="{{ row.id }}"
+      title="Modifica nota PN {{ row.reg_iva }}"
+      aria-label="Modifica nota PN {{ row.reg_iva }}"
+    >PN {{ row.reg_iva }}</button>
     {% else %}
     <button
       type="button"
@@ -22,7 +23,24 @@
     >+ PN</button>
     {% endif %}
   </div>
-  {% if row.bonifico_order_suggested %}
+  {% if row.bonifico_order_candidates %}
+  <div class="reg-pn-bonifico-hint" title="{{ row.bonifico_order_suggested_detail or row.bonifico_order_suggested }}">
+    Ordine:
+    {% for c in row.bonifico_order_candidates %}
+    <span class="reg-pn-suggest-part" style="display:inline-flex; align-items:center; gap:0.15rem; flex-wrap:wrap;">
+      <a href="/shopify/order/{{ c.shopify_order_id }}" class="bank-link-soft">{{ c.order_label }}</a>
+      <button
+        type="button"
+        class="status-badge status-badge--accept_bonifico js-accept-bonifico-suggest"
+        data-bank-id="{{ row.id }}"
+        data-shopify-order-id="{{ c.shopify_order_id }}"
+        title="Collega {{ c.order_label }} a questo bonifico (SH: + Ordini)"
+        aria-label="Accetta suggest {{ c.order_label }}"
+      >+ ok</button>
+    </span>{% if not loop.last %}<span class="reg-pn-suggest-sep"> · </span>{% endif %}
+    {% endfor %}
+  </div>
+  {% elif row.bonifico_order_suggested %}
   <div class="reg-pn-bonifico-hint" title="{{ row.bonifico_order_suggested_detail or row.bonifico_order_suggested }}">
     Ordine: {% for part in row.bonifico_order_suggested.split(' · ') %}
     <span class="reg-pn-suggest-part">{{ part }}</span>{% if not loop.last %}<span class="reg-pn-suggest-sep"> · </span>{% endif %}

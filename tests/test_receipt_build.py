@@ -133,7 +133,16 @@ class TestReceiptBuild(unittest.TestCase):
             lang="en",
         )
         self.assertTrue(any(ln.description.startswith("discount") for ln in lines))
-        self.assertTrue(any(ln.description == "Shipping" for ln in lines))
+        self.assertTrue(any(ln.description == "Shipment" for ln in lines))
+        economy_lines = build_receipt_lines(
+            line_items=[("1", "Product", "30.00")],
+            discount_amount=None,
+            discount_code=None,
+            shipping_amount=10.0,
+            shipping_method="Economy",
+            lang="en",
+        )
+        self.assertTrue(any(ln.description == "Shipment" for ln in economy_lines))
 
     def test_is_eu_country(self):
         self.assertTrue(is_eu_country("IT"))

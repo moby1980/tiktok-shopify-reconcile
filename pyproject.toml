@@ -1,7 +1,7 @@
 [project]
 name = "tiktok-shopify-reconcile"
 version = "0.1.0"
-description = "Import Shopify + TikTok Shop exports into SQLite and reconcile orders."
+description = "Nixxis Hub: ordini, incassi, banca, ricevute e spedizioni."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -23,6 +23,8 @@ shipping = [
 ]
 
 [project.scripts]
+nixxis-hub-import = "tiktok_shopify_reconcile.cli:main"
+nixxis-hub-web = "tiktok_shopify_reconcile.web.__main__:main"
 tiktok-shopify-import = "tiktok_shopify_reconcile.cli:main"
 tiktok-shopify-web = "tiktok_shopify_reconcile.web.__main__:main"
 shopify-hub-web = "tiktok_shopify_reconcile.web.__main__:main"

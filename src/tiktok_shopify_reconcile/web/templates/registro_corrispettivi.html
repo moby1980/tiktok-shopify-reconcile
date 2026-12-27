@@ -8,8 +8,8 @@
     con data ordine, numero ordine, imponibile, IVA 22% e totale corrispettivi.
     Esclusi ordini annullati e ordini a totale zero.
     Imponibile calcolato dal totale ordine con IVA 22% inclusa (totale ÷ 1,22).
-    Per Note PN e lista senza incasso usate
-    <a href="/report/incassi?canale=mancanti">Report incassi → Senza incasso</a>.
+    Il resoconto chiuso / senza incasso è su
+    <a href="/report/incassi?canale=mancanti">Report incassi</a>.
   </p>
   {% if work_year_filter_active %}
   <p class="muted">
@@ -46,14 +46,6 @@
     </a>
   </div>
 
-  {% if summary.senza_incasso_count and summary.senza_incasso_count > 0 %}
-  <p class="shopify-incasso-banner">
-    <strong>{{ summary.senza_incasso_count }}</strong>
-    ordini bonifico senza incasso banca —
-    <a href="/report/incassi?canale=mancanti">gestisci su Report incassi</a>
-  </p>
-  {% endif %}
-
   <table class="browse-table" style="max-width:48rem;">
     <tbody>
       <tr>
@@ -63,15 +55,6 @@
       <tr>
         <th scope="row">Corrispettivi inclusi</th>
         <td>{{ summary.count }}</td>
-      </tr>
-      <tr>
-        <th scope="row">Senza incasso (bonifico)</th>
-        <td>
-          {{ summary.senza_incasso_count }}
-          {% if summary.senza_incasso_count %}
-          — <a href="/report/incassi?canale=mancanti">apri lista</a>
-          {% endif %}
-        </td>
       </tr>
       <tr>
         <th scope="row">Totale imponibile</th>

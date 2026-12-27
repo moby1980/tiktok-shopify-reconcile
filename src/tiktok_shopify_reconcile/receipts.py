@@ -28,6 +28,27 @@ from tiktok_shopify_reconcile.receipt_regiva import (
 )
 from tiktok_shopify_reconcile.database import ensure_shopify_table
 from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema, rebuild_reconciliation_detail_view
+from tiktok_shopify_reconcile.receipt_invoice import (  # noqa: F401
+    AccountantZipEntry,
+    InvoiceCustomerForm,
+    InvoiceModalContext,
+    InvoicePdfResult,
+    accountant_zip_filename,
+    allocate_invoice_number,
+    build_accountant_zip,
+    create_invoice_pdf_for_receipt,
+    default_export_months,
+    fetch_accountant_zip_entries,
+    fetch_invoice_modal_context,
+    format_invoice_progressivo,
+    invoice_pdf_has_regiva_reference,
+    load_invoice_document,
+    parse_export_months,
+    peek_next_invoice_number,
+    receipt_doc_info_by_order_ids,
+    refresh_invoice_pdf_if_stale,
+    resolve_invoice_pdf_path,
+)
 
 
 def _safe_filename_part(s: str) -> str:
@@ -58,6 +79,9 @@ class ReceiptOrderRow:
     uses_detailed_format: bool
     expected_regiva_number: int | None = None
     next_regiva_number: int | None = None
+    invoice_pdf_relpath: str | None = None
+    invoice_display: str | None = None
+    billing_country: str | None = None
 
 
 @dataclass
@@ -530,7 +554,11 @@ def fetch_receipt_order_rows(
               r.id AS receipt_id,
               r.regiva_year,
               r.regiva_number,
-              r.pdf_relpath
+              r.pdf_relpath,
+              r.invoice_pdf_relpath,
+              r.invoice_year,
+              r.invoice_number,
+              s.billing_country
             FROM shopify_orders s
             LEFT JOIN receipts r ON r.shopify_order_id = s.shopify_order_id
             WHERE {wsql}
@@ -569,6 +597,9 @@ def fetch_receipt_order_rows(
             else:
                 missing_n += 1
             oid = int(r[0])
+            inv_disp = None
+            if r[12] is not None and r[13] is not None:
+                inv_disp = format_invoice_progressivo(int(r[12]), int(r[13]))
             rows.append(
                 ReceiptOrderRow(
                     shopify_order_id=oid,
@@ -584,6 +615,9 @@ def fetch_receipt_order_rows(
                     uses_detailed_format=should_use_detailed_receipt(
                         conn, oid, order_y
                     ),
+                    invoice_pdf_relpath=str(r[11]) if r[11] else None,
+                    invoice_display=inv_disp,
+                    billing_country=str(r[14]).strip() if r[14] else None,
                 )
             )
         stats = ReceiptListStats(

@@ -1,4 +1,4 @@
-# tiktok-shopify-reconcile
+# Nixxis Hub
 
 Importa export **Shopify** (CSV con tag) e **TikTok Shop** (Excel con fogli tipo *Order details* e *Payments*) in **SQLite**, allinea gli ordini tramite `tiktok_order_id` estratto dai tag (`TikTokOrderID:…` o `TikTok Shop #…`) e genera una vista di riconciliazione.
 
@@ -12,7 +12,7 @@ Ogni import appende una riga in `import_meta` con conteggi inseriti/saltati.
 ## Setup
 
 ```powershell
-cd C:\Users\User\projects\tiktok-shopify-reconcile
+cd C:\Users\User\projects\nixxis-hub
 py -3 -m venv .venv
 .\.venv\Scripts\activate
 pip install -e ".[web]"
@@ -23,7 +23,7 @@ pip install -e ".[web]"
 ## Interfaccia web (upload + navigazione)
 
 ```powershell
-tiktok-shopify-web
+nixxis-hub-web
 ```
 
 Apri nel browser **http://127.0.0.1:8765** (porta modificabile con variabile d’ambiente `TSR_PORT`). Puoi caricare CSV Shopify + XLSX TikTok, oppure usare i link per sfogliare tabelle e la vista di riconciliazione.

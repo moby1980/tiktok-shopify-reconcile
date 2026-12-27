@@ -1,4 +1,6 @@
 [console_scripts]
+nixxis-hub-import = tiktok_shopify_reconcile.cli:main
+nixxis-hub-web = tiktok_shopify_reconcile.web.__main__:main
 shopify-hub-web = tiktok_shopify_reconcile.web.__main__:main
 tiktok-shopify-import = tiktok_shopify_reconcile.cli:main
 tiktok-shopify-web = tiktok_shopify_reconcile.web.__main__:main

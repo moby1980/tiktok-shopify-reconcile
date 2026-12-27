@@ -3,6 +3,9 @@
 {% block content %}
 <div class="card">
   <h1>{{ table }}</h1>
+  {% if table == "reconciliation_detail" %}
+  <p class="muted"><a href="/browse/reconciliation_orders">← Riconciliazione Shopify–TikTok</a></p>
+  {% endif %}
   <p class="muted">Pagina {{ page }}, {{ page_size }} righe.</p>
   <div style="overflow-x:auto;">
   <table>

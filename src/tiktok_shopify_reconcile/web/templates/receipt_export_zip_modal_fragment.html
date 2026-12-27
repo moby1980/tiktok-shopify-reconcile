@@ -1,0 +1,33 @@
+<div class="pn-note-modal-inner">
+  <header class="pn-note-modal-header">
+    <h2 class="pn-note-modal-title">ZIP commercialista</h2>
+  </header>
+  <p class="muted" style="margin:0 0 0.75rem;">
+    Scarica ricevute (o fatture se presenti) filtrando per anno e mesi.
+  </p>
+  <form method="get" action="/receipts/export-zip" style="display:flex; flex-direction:column; gap:0.65rem;">
+    {% if from_date %}<input type="hidden" name="from_date" value="{{ from_date }}" />{% endif %}
+    {% if to_date %}<input type="hidden" name="to_date" value="{{ to_date }}" />{% endif %}
+    {% if order_q %}<input type="hidden" name="order_q" value="{{ order_q }}" />{% endif %}
+    <input type="hidden" name="nocookie" value="1" />
+    <label>
+      Anno
+      <input type="number" name="year" value="{{ export_year }}" class="bank-input-light" style="width:7rem;" required />
+    </label>
+    <fieldset style="border:1px solid #e2e8f0; border-radius:8px; padding:0.5rem 0.75rem;">
+      <legend style="font-size:0.85rem;">Mesi</legend>
+      <div style="display:flex; flex-wrap:wrap; gap:0.45rem 0.75rem;">
+        {% for m in range(1, 13) %}
+        <label style="font-size:0.85rem; display:inline-flex; gap:0.25rem; align-items:center;">
+          <input type="checkbox" name="months" value="{{ m }}" {% if m in selected_months %}checked{% endif %} />
+          {{ m }}
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <p class="pn-note-modal-footer" style="margin:0;">
+      <button type="submit" class="bank-btn-soft">Scarica ZIP</button>
+      <button type="button" class="bank-link-soft js-pn-note-modal-cancel">Annulla</button>
+    </p>
+  </form>
+</div>

@@ -150,6 +150,12 @@
   {% if bank_regiva_err %}
   <p class="err">Errore reg PN: {{ bank_regiva_err }}</p>
   {% endif %}
+  {% if bank_accept_msg %}
+  <p class="ok">{{ bank_accept_msg }}</p>
+  {% endif %}
+  {% if bank_accept_err %}
+  <p class="err">{{ bank_accept_err }}</p>
+  {% endif %}
 
   <form id="bank-refs-form" method="post" action="/bank/update-refs-bulk" class="js-wait-form js-unsaved-guard" data-wait-message="Salvataggio reg PN…">
     <input type="hidden" name="page" value="{{ page }}" />

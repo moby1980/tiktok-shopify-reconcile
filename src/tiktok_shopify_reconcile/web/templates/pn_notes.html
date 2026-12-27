@@ -60,6 +60,15 @@
     color: #b91c1c;
     white-space: nowrap;
   }
+  .pn-show-resolved-flag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+    color: #334155;
+    white-space: nowrap;
+    user-select: none;
+  }
 </style>
 <div class="card">
   <h1>Note PN</h1>
@@ -68,6 +77,7 @@
     oppure spunta <strong>Risolta</strong> per salvare e aggiornare l’elenco.
     <strong>Estratto</strong>: Banca, Carta o PayPal (dove cercare il movimento).
     <strong>Reg PN</strong>: progressivo automatico per anno (riparte da 1), sempre modificabile.
+    In modifica, campo vuoto = riassegna il progressivo e aggiorna l'estratto collegato.
   </p>
 
   <div class="bank-toolbar" style="display:flex; flex-direction:column; gap:0.75rem; align-items:flex-start;">
@@ -80,12 +90,15 @@
         <input id="to_date" type="date" name="to_date" value="{{ to_date }}" class="bank-input-light" />
         <label for="q">Ricerca</label>
         <input id="q" type="text" name="q" value="{{ q }}" class="bank-input-light" style="min-width:240px;" />
-        <label for="status">Stato</label>
-        <select id="status" name="status" class="bank-input-light">
-          <option value="open" {% if status_filter == 'open' %}selected{% endif %}>Da fare</option>
-          <option value="all" {% if status_filter == 'all' %}selected{% endif %}>Tutte</option>
-          <option value="done" {% if status_filter == 'done' %}selected{% endif %}>Risolte</option>
-        </select>
+        <input type="hidden" name="status" id="pn-status-value" value="{{ status_filter if status_filter in ('open', 'all', 'done') else 'open' }}" />
+        <label class="pn-show-resolved-flag" title="Di default le note risolte sono nascoste">
+          <input
+            type="checkbox"
+            id="pn-show-resolved"
+            {% if status_filter == 'all' or status_filter == 'done' %}checked{% endif %}
+          />
+          Tutte (anche risolte)
+        </label>
         <button type="submit" class="bank-btn-soft">Filtra</button>
         <a href="{{ pn_reset_url }}" class="bank-link-soft" title="Anno intero">Anno intero</a>
       </form>
@@ -131,8 +144,9 @@
   </p>
   {% if hidden_notes_count > 0 %}
   <p class="muted" style="margin-top:0.35rem;">
-    {{ hidden_notes_count }} nota/e non visibili con il filtro corrente — prova <strong>Tutte</strong>,
-    amplia le date Da/A, o imposta l’anno in header (es. 2025 per note del 2025).
+    {{ hidden_notes_count }} nota/e non visibili
+    {% if status_filter == 'open' %}(incluse le risolte) — spunta <strong>Tutte (anche risolte)</strong>{% else %}con il filtro corrente — amplia le date Da/A{% endif %},
+    o imposta l’anno in header.
   </p>
   {% endif %}
 
@@ -225,6 +239,20 @@
 </dialog>
 <script>
   (function () {
+    var showResolved = document.getElementById("pn-show-resolved");
+    var statusValue = document.getElementById("pn-status-value");
+    if (showResolved && statusValue) {
+      function syncStatus() {
+        statusValue.value = showResolved.checked ? "all" : "open";
+      }
+      showResolved.addEventListener("change", function () {
+        syncStatus();
+        showResolved.form && showResolved.form.requestSubmit
+          ? showResolved.form.requestSubmit()
+          : showResolved.form && showResolved.form.submit();
+      });
+    }
+
     var openBtn = document.getElementById("pn-print-open");
     var modal = document.getElementById("pn-print-modal");
     var closeBtn = document.getElementById("pn-print-close");

@@ -41,7 +41,7 @@ Serve l’export **dettagliato** (con `Id`, `Lineitem name`, `Billing Address1`,
 
 ### Dove salvare il token (consigliato)
 
-1. Copia `.env.example` → **`.env`** nella root del progetto (`tiktok-shopify-reconcile\.env`).
+1. Copia `.env.example` → **`.env`** nella root del progetto (`nixxis-hub\.env`).
 2. Inserisci shop e token (il file `.env` è in `.gitignore` e **non** va su Git).
 
 ```env

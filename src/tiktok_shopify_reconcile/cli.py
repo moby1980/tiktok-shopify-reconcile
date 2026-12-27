@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from tiktok_shopify_reconcile.bank_import import import_bank_pdf, reclassify_bank_db
+from tiktok_shopify_reconcile.source_archive import archive_existing_file
 from tiktok_shopify_reconcile.bank_match import run_bank_payment_match
 from tiktok_shopify_reconcile.paypal_api import credentials_from_env as paypal_credentials_from_env
 from tiktok_shopify_reconcile.paypal_api import probe_connection as paypal_probe_connection
@@ -484,6 +485,22 @@ def main() -> None:
     km.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
     km.add_argument("--tol", type=float, default=0.02)
 
+    adig = sub.add_parser(
+        "activities-digest",
+        help="Invia email riepilogo attività in ritardo / reminder (SMTP)",
+    )
+    adig.add_argument("--db", type=Path, default=Path("data") / "reconcile.db")
+    adig.add_argument(
+        "--force",
+        action="store_true",
+        help="Invia anche se il riepilogo di oggi è già stato inviato",
+    )
+    adig.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Mostra oggetto e corpo senza inviare",
+    )
+
     args = p.parse_args()
     if args.cmd == "import":
         if not args.shopify and args.tiktok is None:
@@ -545,8 +562,11 @@ def main() -> None:
         n = clear_tiktok_payments_data(args.db)
         print(f"OK: eliminate {n} righe da tiktok_payments; viste riconciliazione aggiornate.")
     elif args.cmd == "import-bank":
+        db_path = Path(args.db)
+        data_dir = db_path.parent if str(db_path.parent) not in ("", ".") else Path("data")
+        pdf_path = archive_existing_file(data_dir, "bank", Path(args.pdf))
         r = import_bank_pdf(
-            pdf_path=args.pdf,
+            pdf_path=pdf_path,
             db_path=args.db,
             statement_period=args.period,
         )
@@ -909,6 +929,36 @@ def main() -> None:
             f"banca {s.bank_matched}/{s.settlements_total} settlement, "
             f"{s.bank_ambiguous} ambigui, {s.bank_unmatched_settlements} senza banca"
         )
+    elif args.cmd == "activities-digest":
+        import sqlite3
+
+        from tiktok_shopify_reconcile.activity_digest import send_activity_digest
+        from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema
+
+        conn = sqlite3.connect(args.db)
+        try:
+            ensure_extended_schema(conn)
+            result = send_activity_digest(
+                conn,
+                force=bool(args.force),
+                dry_run=bool(args.dry_run),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        if result.dry_run_body and (args.dry_run or not result.sent):
+            if result.subject:
+                print(f"Oggetto: {result.subject}")
+            print(result.dry_run_body.rstrip())
+        if result.sent:
+            print(
+                f"OK: inviato «{result.subject}» "
+                f"({result.overdue_count} ritardo, {result.reminder_count} reminder)"
+            )
+        elif result.skipped_reason:
+            print(f"Saltato: {result.skipped_reason}")
+            if result.skipped_reason.startswith("SMTP non configurato"):
+                raise SystemExit(2)
     elif args.cmd == "shopify-probe":
         import json
         import os

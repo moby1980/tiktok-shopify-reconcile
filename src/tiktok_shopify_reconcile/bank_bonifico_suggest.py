@@ -7,6 +7,7 @@ import re
 import sqlite3
 import unicodedata
 from datetime import date, timedelta
+from pathlib import Path
 
 from tiktok_shopify_reconcile.database import ensure_shopify_table
 
@@ -468,3 +469,127 @@ def bonifico_suggestion_detail(
     if len(candidates) > 5:
         parts.append(f"… +{len(candidates) - 5} altri")
     return " — ".join(parts)
+
+
+def merge_sh_into_reconcile_ref(
+    existing: object, shopify_order_ids: list[int]
+) -> str:
+    """Unisce ``SH:<id>`` a ``reconcile_ref`` preservando PN:/altri segmenti."""
+    parts = [p.strip() for p in str(existing or "").split("|") if p.strip()]
+    kept: list[str] = []
+    have_sh: set[int] = set()
+    for p in parts:
+        up = p.upper()
+        if up.startswith("SH:") and p[3:].strip().isdigit():
+            oid = int(p[3:].strip())
+            if oid in have_sh:
+                continue
+            have_sh.add(oid)
+            kept.append(f"SH:{oid}")
+        else:
+            kept.append(p)
+    for oid in shopify_order_ids:
+        oid_i = int(oid)
+        if oid_i in have_sh:
+            continue
+        have_sh.add(oid_i)
+        kept.append(f"SH:{oid_i}")
+    return "|".join(kept)
+
+
+def confirm_bonifico_order_suggestion(
+    db_path: Path,
+    bank_id: int,
+    shopify_order_id: int,
+) -> str:
+    """Accetta il suggest: scrive ``SH:`` + labels sulla riga banca.
+
+    Preserva eventuali ``PN:`` già presenti. Propaga ``reg_iva`` banca → ordine
+    se valorizzato. Ritorna l'etichetta ordine collegata.
+    """
+    from tiktok_shopify_reconcile.bank_match import shopify_order_ids_from_reconcile_ref
+    from tiktok_shopify_reconcile.receipt_archive_import import (
+        sync_shopify_orders_reg_pn_from_statement,
+    )
+    from tiktok_shopify_reconcile.schema_extra import ensure_extended_schema
+
+    conn = sqlite3.connect(db_path)
+    try:
+        ensure_extended_schema(conn)
+        ensure_shopify_table(conn)
+        row = conn.execute(
+            """
+            SELECT id, booking_date, credit, description, reconcile_ref,
+                   shopify_order_labels, TRIM(COALESCE(reg_iva, ''))
+            FROM bank_transactions WHERE id = ?
+            """,
+            (int(bank_id),),
+        ).fetchone()
+        if not row:
+            raise ValueError("Movimento banca non trovato.")
+        _bid, booking_date, credit, description, old_ref, old_labels, reg_iva = row
+        oid = int(shopify_order_id)
+        already = set(shopify_order_ids_from_reconcile_ref(old_ref))
+        if oid in already:
+            ord_row = conn.execute(
+                """
+                SELECT COALESCE(order_label, order_name, '#' || shopify_order_id)
+                FROM shopify_orders WHERE shopify_order_id = ?
+                """,
+                (oid,),
+            ).fetchone()
+            return str(ord_row[0]) if ord_row else f"#{oid}"
+
+        candidates = suggest_shopify_orders_for_bonifico(
+            conn,
+            credit=credit,
+            booking_date=booking_date,
+            description=description,
+            exclude_bank_id=int(bank_id),
+        )
+        cand_ids = {int(c["shopify_order_id"]) for c in candidates}
+        if oid not in cand_ids:
+            raise ValueError(
+                "Ordine non tra i suggerimenti attuali (importo/data/nome o già assegnato)."
+            )
+
+        new_ref = merge_sh_into_reconcile_ref(old_ref, [oid])
+        ord_row = conn.execute(
+            """
+            SELECT COALESCE(NULLIF(TRIM(order_label), ''),
+                            NULLIF(TRIM(order_name), ''),
+                            '#' || shopify_order_id)
+            FROM shopify_orders WHERE shopify_order_id = ?
+            """,
+            (oid,),
+        ).fetchone()
+        new_label = str(ord_row[0]) if ord_row else f"#{oid}"
+
+        label_parts = [
+            p.strip()
+            for p in str(old_labels or "").replace(",", "|").split("|")
+            if p.strip()
+        ]
+        if new_label not in label_parts:
+            label_parts.append(new_label)
+        labels_joined = "|".join(label_parts)
+
+        conn.execute(
+            """
+            UPDATE bank_transactions
+            SET reconcile_ref = ?, shopify_order_labels = ?
+            WHERE id = ?
+            """,
+            (new_ref, labels_joined, int(bank_id)),
+        )
+        if reg_iva:
+            sync_shopify_orders_reg_pn_from_statement(
+                conn,
+                table="bank_transactions",
+                tx_id=int(bank_id),
+                reg_pn=str(reg_iva),
+            )
+        conn.commit()
+        return new_label
+    finally:
+        conn.close()

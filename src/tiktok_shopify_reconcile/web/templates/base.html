@@ -24,6 +24,58 @@
     }
     header a { color: #9cf; text-decoration: none; white-space: nowrap; }
     header .brand { color: #fff; font-weight: 600; margin-right: 0.25rem; white-space: nowrap; }
+    header .nav-link,
+    header .nav-drop-btn {
+      color: #9cf;
+      background: transparent;
+      border: 0;
+      padding: 0.2rem 0.15rem;
+      font: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    header .nav-link:hover,
+    header .nav-drop-btn:hover,
+    header .nav-drop.is-open .nav-drop-btn,
+    header .nav-link.is-active,
+    header .nav-drop.is-active .nav-drop-btn {
+      color: #fff;
+    }
+    header .nav-drop { position: relative; }
+    header .nav-drop-btn::after {
+      content: " ▾";
+      font-size: 0.7em;
+      opacity: 0.8;
+    }
+    header .nav-drop-menu {
+      display: none;
+      position: absolute;
+      top: calc(100% + 0.35rem);
+      left: 0;
+      z-index: 250;
+      min-width: 15.5rem;
+      padding: 0.35rem 0;
+      background: #1b1b1b;
+      border: 1px solid #333;
+      border-radius: 8px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+    header .nav-drop.is-open .nav-drop-menu { display: block; }
+    header .nav-drop-menu a {
+      display: block;
+      padding: 0.4rem 0.85rem;
+      color: #cfe8ff;
+    }
+    header .nav-drop-menu a:hover,
+    header .nav-drop-menu a.is-active {
+      background: #2a2a2a;
+      color: #fff;
+    }
+    header .nav-drop-sep {
+      height: 1px;
+      margin: 0.3rem 0.7rem;
+      background: #333;
+    }
     header .work-year-form {
       display: flex;
       gap: 0.35rem;
@@ -119,6 +171,14 @@
       border: 1px solid #93c5fd;
       margin-left: 0.2rem;
     }
+    .status-badge--accept_bonifico {
+      color: #065f46;
+      background: #ecfdf5;
+      border: 1px solid #6ee7b7;
+      margin-left: 0.15rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
     .status-badge--pn_giustificato {
       color: #065f46;
       background: #d1fae5;
@@ -147,6 +207,20 @@
     main { max-width: 1200px; margin: 0 auto; padding: 1.25rem; }
     .card { background: #fff; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1rem;
             box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    .source-files-panel {
+      margin: 0.75rem 0 1rem;
+      padding: 0.75rem 0.9rem;
+      background: #f0f7ff;
+      border: 1px solid #c5ddf5;
+      border-radius: 8px;
+    }
+    .source-files-panel h2 { font-size: 1rem; margin: 0 0 0.35rem; }
+    .source-files-panel h3 { font-size: 0.9rem; margin: 0.65rem 0 0.2rem; }
+    .source-files-panel ul { margin: 0.25rem 0 0; padding-left: 1.2rem; }
+    .source-files-panel li { margin: 0.15rem 0; }
+    .source-files-panel a { font-weight: 600; }
+    .source-files-year { background: #fff7d6; border-radius: 4px; padding: 0.05rem 0.25rem; }
+    .source-files-missing { color: #9a3412; margin: 0.6rem 0 0; }
     table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
     th, td { border: 1px solid #ddd; padding: 0.35rem 0.5rem; text-align: left; vertical-align: top; }
     th { background: #f0f0f2; }
@@ -778,39 +852,85 @@
   </style>
 </head>
 <body>
+  {% set nav_path = request.url.path or '/' %}
+  {% set nav_ordini = (
+    nav_path.startswith('/browse/shopify_orders')
+    or nav_path.startswith('/browse/shopify_order_line_items')
+    or nav_path.startswith('/shopify/order')
+    or nav_path.startswith('/browse/tiktok_')
+    or nav_path.startswith('/tiktok/')
+    or nav_path.startswith('/goodbarber')
+    or nav_path.startswith('/browse/reconciliation_')
+  ) %}
+  {% set nav_incassi = (
+    nav_path.startswith('/browse/bank_')
+    or nav_path.startswith('/bank/')
+    or nav_path.startswith('/browse/paypal_')
+    or nav_path.startswith('/paypal/')
+    or nav_path.startswith('/browse/credit_card_')
+    or nav_path.startswith('/credit-card/')
+    or nav_path.startswith('/browse/shopify_payments')
+    or nav_path.startswith('/browse/shopify_payout_transactions')
+    or nav_path.startswith('/browse/klarna_')
+    or nav_path.startswith('/klarna/')
+    or nav_path.startswith('/stripe-payouts')
+  ) %}
+  {% set nav_contab = (
+    nav_path.startswith('/receipts')
+    or nav_path.startswith('/note-pn')
+    or nav_path.startswith('/report/incassi')
+    or nav_path.startswith('/registro-corrispettivi')
+  ) %}
+  {% set nav_sped = nav_path.startswith('/shipping') %}
   <header>
     <a href="/" class="brand" title="Dashboard">{{ APP_NAME }}</a>
-    <a href="/upload" title="Carica file">Carica</a>
-    <span style="opacity:.45;">|</span>
-    <a href="/browse/shopify_orders" title="Ordini Shopify">SH</a>
-    <a href="/browse/shopify_order_line_items" title="Righe articolo Shopify">Righe</a>
-    <span style="opacity:.45;">|</span>
-    <a href="/browse/tiktok_order_details" title="Ordini TikTok">Ord. TT</a>
-    <a href="/browse/tiktok_payments" title="Pagamenti TikTok">Pag. TT</a>
-    <a href="/browse/shopify_payments" title="Payout Shopify Payments">Pag. SH</a>
-    <a href="/browse/shopify_payout_transactions" title="Righe payout / ordini">Righe SH</a>
-    <span style="opacity:.45;">|</span>
-    <a href="/browse/klarna_orders?suggested=1" title="Ordini Klarna da confermare">Kl. ord.</a>
-    <a href="/browse/klarna_settlements" title="Payout Klarna">Klarna</a>
-    <span style="opacity:.45;">|</span>
-    <a href="/browse/reconciliation_orders" title="Riconciliazione">Riconc.</a>
-    <a href="/browse/reconciliation_detail" title="Dettaglio riconciliazione e banca">Dett.</a>
-    <span style="opacity:.45;">|</span>
-    <a href="/browse/bank_transactions" title="Estratto conto">Banca</a>
-    <a href="/browse/paypal_transactions" title="Estratto conto PayPal">PayPal</a>
-    <a href="/browse/credit_card_transactions" title="Movimenti carta di credito">Carta</a>
-    <span style="opacity:.45;">|</span>
-    {# Ricevute REGIVA nascoste: pivot su pagamenti/banca (fase 1) #}
-    <a href="/goodbarber" title="Ordini app GoodBarber">GoodBarber</a>
-    <a href="/stripe-payouts" title="Payout Stripe verso banca">Stripe</a>
-    <a href="/shipping" title="Etichette di spedizione GLS">Spedizioni</a>
-    <a href="/shipping/monitor" title="Monitor tracking GLS">Monitor GLS</a>
-    <a href="/note-pn" title="Prime note contabilità">Note PN</a>
-    <a href="{{ work_year_report_incassi_url }}" title="Report incassi per commercialista">Report incassi</a>
-    <a href="{{ work_year_registro_corrispettivi_url }}" title="Registro corrispettivi mensile Excel">Registro corrispettivi</a>
-    <a href="/contabilita" title="Diff reg PN vs contabilità">Contabilità</a>
-    <a href="/attivita" title="Kanban attività e reminder">Attività</a>
-    <a href="#" class="js-reg-search-open" title="Cerca un reg PN su Banca, Carta e PayPal">🔍 Cerca reg</a>
+    <a href="/upload" class="nav-link{% if nav_path == '/upload' %} is-active{% endif %}" title="Carica file">Carica</a>
+    <div class="nav-drop{% if nav_ordini %} is-active{% endif %}">
+      <button type="button" class="nav-drop-btn" aria-expanded="false" aria-haspopup="true">Ordini</button>
+      <div class="nav-drop-menu" role="menu">
+        <a href="/browse/shopify_orders" role="menuitem"{% if nav_path.startswith('/browse/shopify_orders') or nav_path.startswith('/shopify/order') %} class="is-active"{% endif %}>Ordini Shopify</a>
+        <a href="/browse/shopify_order_line_items" role="menuitem"{% if nav_path.startswith('/browse/shopify_order_line_items') %} class="is-active"{% endif %}>Righe articolo</a>
+        <div class="nav-drop-sep"></div>
+        <a href="/browse/tiktok_order_details" role="menuitem"{% if nav_path.startswith('/browse/tiktok_order_details') or nav_path.startswith('/tiktok/') %} class="is-active"{% endif %}>Ordini TikTok</a>
+        <a href="/browse/tiktok_payments" role="menuitem"{% if nav_path.startswith('/browse/tiktok_payments') %} class="is-active"{% endif %}>Pagamenti TikTok</a>
+        <a href="/goodbarber" role="menuitem"{% if nav_path.startswith('/goodbarber') %} class="is-active"{% endif %}>Ordini GoodBarber</a>
+        <div class="nav-drop-sep"></div>
+        <a href="/browse/reconciliation_orders" role="menuitem"{% if nav_path.startswith('/browse/reconciliation_orders') %} class="is-active"{% endif %}>Riconciliazione Shopify–TikTok</a>
+        <a href="/browse/reconciliation_detail" role="menuitem"{% if nav_path.startswith('/browse/reconciliation_detail') %} class="is-active"{% endif %}>Dettaglio riconciliazione</a>
+      </div>
+    </div>
+    <div class="nav-drop{% if nav_incassi %} is-active{% endif %}">
+      <button type="button" class="nav-drop-btn" aria-expanded="false" aria-haspopup="true">Incassi</button>
+      <div class="nav-drop-menu" role="menu">
+        <a href="/browse/bank_transactions" role="menuitem"{% if nav_path.startswith('/browse/bank_transactions') or nav_path.startswith('/bank/') %} class="is-active"{% endif %}>Banca</a>
+        <a href="/browse/paypal_transactions" role="menuitem"{% if nav_path.startswith('/browse/paypal_transactions') %} class="is-active"{% endif %}>PayPal</a>
+        <a href="/browse/credit_card_transactions" role="menuitem"{% if nav_path.startswith('/browse/credit_card_transactions') %} class="is-active"{% endif %}>Carta</a>
+        <div class="nav-drop-sep"></div>
+        <a href="/browse/shopify_payments" role="menuitem"{% if nav_path.startswith('/browse/shopify_payments') %} class="is-active"{% endif %}>Payout Shopify</a>
+        <a href="/browse/shopify_payout_transactions" role="menuitem"{% if nav_path.startswith('/browse/shopify_payout_transactions') %} class="is-active"{% endif %}>Righe payout Shopify</a>
+        <a href="/browse/klarna_settlements" role="menuitem"{% if nav_path.startswith('/browse/klarna_settlements') %} class="is-active"{% endif %}>Klarna</a>
+        <a href="/browse/klarna_orders?suggested=1" role="menuitem"{% if nav_path.startswith('/browse/klarna_orders') %} class="is-active"{% endif %}>Ordini Klarna</a>
+        <a href="/stripe-payouts" role="menuitem"{% if nav_path.startswith('/stripe-payouts') %} class="is-active"{% endif %}>Payout Stripe</a>
+      </div>
+    </div>
+    <div class="nav-drop{% if nav_contab %} is-active{% endif %}">
+      <button type="button" class="nav-drop-btn" aria-expanded="false" aria-haspopup="true">Contabilità</button>
+      <div class="nav-drop-menu" role="menu">
+        <a href="{{ work_year_receipts_url }}" role="menuitem"{% if nav_path.startswith('/receipts') %} class="is-active"{% endif %}>Ricevute e fatture</a>
+        <a href="/note-pn" role="menuitem"{% if nav_path.startswith('/note-pn') %} class="is-active"{% endif %}>Note PN</a>
+        <a href="{{ work_year_report_incassi_url }}" role="menuitem"{% if nav_path.startswith('/report/incassi') %} class="is-active"{% endif %}>Report incassi</a>
+        <a href="{{ work_year_registro_corrispettivi_url }}" role="menuitem"{% if nav_path.startswith('/registro-corrispettivi') %} class="is-active"{% endif %}>Registro corrispettivi</a>
+      </div>
+    </div>
+    <div class="nav-drop{% if nav_sped %} is-active{% endif %}">
+      <button type="button" class="nav-drop-btn" aria-expanded="false" aria-haspopup="true">Spedizioni</button>
+      <div class="nav-drop-menu" role="menu">
+        <a href="/shipping" role="menuitem"{% if nav_path == '/shipping' or nav_path.startswith('/shipping/order') or nav_path.startswith('/shipping/create-label') or nav_path.startswith('/shipping/print-batch') or nav_path.startswith('/shipping/label-pdf') %} class="is-active"{% endif %}>Etichette GLS</a>
+        <a href="/shipping/monitor" role="menuitem"{% if nav_path.startswith('/shipping/monitor') %} class="is-active"{% endif %}>Monitor tracking</a>
+      </div>
+    </div>
+    <a href="/attivita" class="nav-link{% if nav_path.startswith('/attivita') %} is-active{% endif %}" title="Kanban attività e reminder">Attività</a>
+    <a href="#" class="nav-link js-reg-search-open" title="Cerca un reg PN su Banca, Carta e PayPal">Cerca reg</a>
     <form class="work-year-form" method="post" action="/set-work-year" title="Anno di lavoro: filtra liste, sync API e ricevute">
       <label for="hdr_work_year">Anno</label>
       <input
@@ -865,6 +985,42 @@
       <p class="tsr-wait-hint">Attendi, non chiudere la pagina.</p>
     </div>
   </div>
+  <script>
+    (function () {
+      var drops = document.querySelectorAll("header .nav-drop");
+      if (!drops.length) return;
+
+      function closeAll(except) {
+        drops.forEach(function (drop) {
+          if (drop === except) return;
+          drop.classList.remove("is-open");
+          var btn = drop.querySelector(".nav-drop-btn");
+          if (btn) btn.setAttribute("aria-expanded", "false");
+        });
+      }
+
+      drops.forEach(function (drop) {
+        var btn = drop.querySelector(".nav-drop-btn");
+        if (!btn) return;
+        btn.addEventListener("click", function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          var open = !drop.classList.contains("is-open");
+          closeAll();
+          drop.classList.toggle("is-open", open);
+          btn.setAttribute("aria-expanded", open ? "true" : "false");
+        });
+      });
+
+      document.addEventListener("click", function (ev) {
+        if (ev.target.closest("header .nav-drop")) return;
+        closeAll();
+      });
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape") closeAll();
+      });
+    })();
+  </script>
   <script>
     (function () {
       var overlay = document.getElementById("tsr-wait-overlay");
@@ -944,6 +1100,30 @@
       }
 
       document.addEventListener("click", function (e) {
+        var acceptBonifico = e.target.closest(".js-accept-bonifico-suggest");
+        if (acceptBonifico) {
+          e.preventDefault();
+          e.stopPropagation();
+          var bankId = acceptBonifico.getAttribute("data-bank-id");
+          var orderId = acceptBonifico.getAttribute("data-shopify-order-id");
+          if (!bankId || !orderId) return;
+          var f = document.createElement("form");
+          f.method = "POST";
+          f.action = "/bank/accept-bonifico-suggest";
+          function add(name, value) {
+            var inp = document.createElement("input");
+            inp.type = "hidden";
+            inp.name = name;
+            inp.value = value;
+            f.appendChild(inp);
+          }
+          add("bank_id", bankId);
+          add("shopify_order_id", orderId);
+          add("next_url", window.location.pathname + window.location.search);
+          document.body.appendChild(f);
+          f.submit();
+          return;
+        }
         var btn = e.target.closest(".reg-pn-suggest-btn");
         if (btn) {
           e.preventDefault();
@@ -1521,6 +1701,51 @@
           })
           .catch(function () {
             body.innerHTML = "<p class=\"err\">Errore caricamento modale nota PN.</p>";
+          });
+      });
+      document.addEventListener("click", function (ev) {
+        var btn = ev.target.closest(".js-receipt-invoice-modal");
+        if (!btn) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        var rid = btn.getAttribute("data-receipt-id");
+        if (!rid) return;
+        var qs = window.location.search || "";
+        if (qs.charAt(0) === "?") qs = qs.slice(1);
+        body.innerHTML = "<p class=\"muted\">Caricamento…</p>";
+        if (!dialog.open) dialog.showModal();
+        fetch("/receipts/" + encodeURIComponent(rid) + "/invoice-modal?" + qs)
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.text();
+          })
+          .then(function (html) {
+            body.innerHTML = html;
+            var inp = body.querySelector("input[name='company_name']");
+            if (inp) inp.focus();
+          })
+          .catch(function () {
+            body.innerHTML = "<p class=\"err\">Errore caricamento modale fattura.</p>";
+          });
+      });
+      document.addEventListener("click", function (ev) {
+        var btn = ev.target.closest(".js-receipt-export-zip-modal");
+        if (!btn) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        var params = new URLSearchParams(window.location.search || "");
+        body.innerHTML = "<p class=\"muted\">Caricamento…</p>";
+        if (!dialog.open) dialog.showModal();
+        fetch("/receipts/export-zip-modal?" + params.toString())
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.text();
+          })
+          .then(function (html) {
+            body.innerHTML = html;
+          })
+          .catch(function () {
+            body.innerHTML = "<p class=\"err\">Errore caricamento ZIP commercialista.</p>";
           });
       });
     })();

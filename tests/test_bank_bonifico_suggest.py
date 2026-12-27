@@ -1,13 +1,17 @@
 import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 
 from tiktok_shopify_reconcile.bank_bonifico_suggest import (
     bonifico_suggestion_detail,
+    confirm_bonifico_order_suggestion,
     extract_bonifico_payer_name,
     format_bonifico_order_suggestion,
     is_owner_payer,
     is_platform_incoming_bonifico,
     is_private_incoming_bonifico,
+    merge_sh_into_reconcile_ref,
     names_compliant_with_bonifico,
     regiva_suggest_for_bonifico_candidates,
     suggest_shopify_orders_for_bonifico,
@@ -619,6 +623,69 @@ class TestBonificoSuggestSkipsAssigned(unittest.TestCase):
         conn.close()
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["shopify_order_id"], 7016959148368)
+
+    def test_merge_sh_preserves_pn_ref(self):
+        self.assertEqual(
+            merge_sh_into_reconcile_ref("PN:68", [8326996066640]),
+            "PN:68|SH:8326996066640",
+        )
+        self.assertEqual(
+            merge_sh_into_reconcile_ref("PN:68|SH:8326996066640", [8326996066640]),
+            "PN:68|SH:8326996066640",
+        )
+
+    def test_confirm_bonifico_accepts_suggest_and_traces_order(self):
+        """Caso #2513: PN già presente, Accetta scrive SH: + labels e propaga reg."""
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "t.db"
+            conn = sqlite3.connect(db)
+            ensure_extended_schema(conn)
+            ensure_shopify_table(conn)
+            conn.execute(
+                """
+                INSERT INTO shopify_orders (
+                  shopify_order_id, order_name, order_label, customer_name, shipping_name,
+                  total_sales, order_date, paid_at, payment_method, financial_status,
+                  imported_at
+                ) VALUES (
+                  8326996066640, '#2513', NULL, 'Cristina Foresti', 'Cristina Foresti',
+                  76.8, '2026-05-27', '2026-05-27', 'manual', 'paid', 'x'
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO bank_transactions (
+                  id, booking_date, value_date, description, credit, debit,
+                  reconcile_ref, shopify_order_labels, reg_iva, imported_at, row_hash
+                ) VALUES (
+                  835, '2026-05-29', '2026-05-29',
+                  'BONIFICO DA FORESTI CRISTINA DA CCRTIT2T20A URI',
+                  76.8, NULL, 'PN:68', NULL, '70', 'x', 'h835'
+                )
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            label = confirm_bonifico_order_suggestion(db, 835, 8326996066640)
+            self.assertEqual(label, "#2513")
+
+            conn = sqlite3.connect(db)
+            bank = conn.execute(
+                """
+                SELECT reconcile_ref, shopify_order_labels, reg_iva
+                FROM bank_transactions WHERE id = 835
+                """
+            ).fetchone()
+            order_reg = conn.execute(
+                "SELECT reg_iva FROM shopify_orders WHERE shopify_order_id = 8326996066640"
+            ).fetchone()[0]
+            conn.close()
+            self.assertEqual(bank[0], "PN:68|SH:8326996066640")
+            self.assertEqual(bank[1], "#2513")
+            self.assertEqual(str(bank[2]), "70")
+            self.assertEqual(str(order_reg), "70")
 
 
 if __name__ == "__main__":

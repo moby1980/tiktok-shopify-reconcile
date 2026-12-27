@@ -5,6 +5,13 @@
   .shopify-orders-page .shopify-orders-table th:first-child,
   .shopify-orders-page .shopify-orders-table td:first-child {
     min-width: 7.5rem;
+  }
+  .shopify-order-doc-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    align-items: center;
+    margin-top: 0.25rem;
     white-space: nowrap;
   }
 </style>
@@ -144,6 +151,23 @@
         <tr{% if senza_incasso_row %} class="shopify-no-incasso"{% endif %}>
           <td>
             <a href="/shopify/order/{{ oid }}">{% if label is none %}#{{ oid }}{% else %}{{ label }}{% endif %}</a>
+            {% set doc = receipt_docs.get(oid) if receipt_docs else none %}
+            {% if doc and doc.receipt_id %}
+            <div class="shopify-order-doc-actions">
+              {% if doc.billing_country %}<span class="muted" title="Paese fatturazione">{{ doc.billing_country }}</span>{% endif %}
+              {% if doc.has_invoice_pdf and doc.invoice_display %}
+              <a href="/receipts/{{ doc.receipt_id }}/invoice-pdf" target="_blank" rel="noopener" class="bank-link-soft" title="Apri fattura">Fatt. {{ doc.invoice_display }}</a>
+              {% else %}
+              <button
+                type="button"
+                class="bank-btn-soft js-receipt-invoice-modal"
+                data-receipt-id="{{ doc.receipt_id }}"
+                style="font-size:0.78rem; padding:0.15rem 0.4rem;"
+                title="Genera fattura da ricevuta"
+              >Fattura</button>
+              {% endif %}
+            </div>
+            {% endif %}
           </td>
           <td>{{ date_disp }}</td>
           <td>{% if reg_pn %}<strong>{{ reg_pn }}</strong>{% endif %}</td>

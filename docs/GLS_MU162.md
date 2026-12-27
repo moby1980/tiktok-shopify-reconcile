@@ -60,7 +60,7 @@ Queste credenziali sono le stesse famiglia del **Web Labeling** (`GLS_USER` / `G
 
 ```mermaid
 sequenceDiagram
-  participant Hub as Shopify Hub
+  participant Hub as Nixxis Hub
   participant LS as Label Service MU162
   participant GLS as Rete GLS
 
@@ -307,7 +307,7 @@ Per sviluppo usare **sempre v30**; v26 solo se GLS non ha ancora aggiornato il c
 
 ---
 
-## Priorità per Shopify Hub
+## Priorità per Nixxis Hub
 
 | Priorità | Servizio | Perché |
 |----------|----------|--------|

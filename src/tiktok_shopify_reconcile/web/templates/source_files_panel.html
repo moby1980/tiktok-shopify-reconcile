@@ -1,0 +1,46 @@
+{% if source_files_title %}
+<div class="source-files-panel">
+  <h2>{{ source_files_title }}</h2>
+  {% if source_files_note %}
+  <p class="muted">{{ source_files_note }}</p>
+  {% endif %}
+  {% if source_files %}
+    {% if source_files_grouped %}
+      {% set ns = namespace(last='') %}
+      {% for f in source_files %}
+        {% if f.kind_title != ns.last %}
+          {% if ns.last %}</ul>{% endif %}
+          <h3>{{ f.kind_title }}</h3>
+          <ul>
+          {% set ns.last = f.kind_title %}
+        {% endif %}
+        <li class="{% if f.year_hit %}source-files-year{% endif %}">
+          <a href="{{ f.url }}" target="_blank" rel="noopener">{{ f.name }}</a>
+          <span class="muted">{{ f.size_label }} · {{ f.mtime_label }}</span>
+        </li>
+      {% endfor %}
+      </ul>
+    {% else %}
+      <ul>
+        {% for f in source_files %}
+        <li class="{% if f.year_hit %}source-files-year{% endif %}">
+          <a href="{{ f.url }}" target="_blank" rel="noopener">{{ f.name }}</a>
+          <span class="muted">{{ f.size_label }} · {{ f.mtime_label }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  {% else %}
+  <p class="muted">Nessun file in archivio.</p>
+  {% endif %}
+  {% if source_files_missing %}
+  <p class="source-files-missing">
+    Periodi importati senza file originale:
+    {% for m in source_files_missing %}
+      {{ m.period }} ({{ m.movements }} movimenti){% if not loop.last %}; {% endif %}
+    {% endfor %}
+    . I movimenti restano nel database; il PDF di quei caricamenti web non è stato conservato.
+  </p>
+  {% endif %}
+</div>
+{% endif %}

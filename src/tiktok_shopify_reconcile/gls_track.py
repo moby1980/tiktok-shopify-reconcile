@@ -102,7 +102,7 @@ def fetch_track_by_numsped(
     }
     url = f"{TRACK_BASE}?{urlencode(params)}"
     try:
-        req = Request(url, headers={"User-Agent": "tiktok-shopify-reconcile/1.0"})
+        req = Request(url, headers={"User-Agent": "Nixxis-Hub/1.0"})
         with urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
     except (HTTPError, URLError, TimeoutError, OSError):

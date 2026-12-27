@@ -12,6 +12,28 @@
     {% if counts.reminders_today %}<span class="activity-badge activity-badge--note">{{ counts.reminders_today }} reminder</span>{% endif %}
   </div>
 
+  <form method="post" action="/attivita/digest" class="bank-toolbar activity-digest-form">
+    {% if digest_info and digest_info.configured %}
+      <button type="submit" class="bank-btn-soft" title="Invia email con attività in ritardo e reminder">
+        Invia riepilogo email
+      </button>
+      <label class="activity-digest-force">
+        <input type="checkbox" name="force" value="1" />
+        forza anche se già inviato oggi
+      </label>
+      {% if digest_info.last_sent %}
+        <span class="muted">Ultimo invio: {{ digest_info.last_sent }}</span>
+      {% endif %}
+      {% if digest_info.pending_total %}
+        <span class="muted">In coda: {{ digest_info.overdue_count }} ritardo, {{ digest_info.reminder_count }} reminder</span>
+      {% else %}
+        <span class="muted">Niente da segnalare al momento</span>
+      {% endif %}
+    {% else %}
+      <span class="muted">Riepilogo email: configura SMTP_HOST e ACTIVITIES_DIGEST_TO in .env</span>
+    {% endif %}
+  </form>
+
   <form method="post" action="/attivita/create" class="bank-toolbar activity-create-form">
     <label for="act_title">Titolo</label>
     <input id="act_title" type="text" name="title" required maxlength="300" class="bank-input-light" style="min-width:18rem;" placeholder="Es. Verificare reso ordine #1234" />
@@ -112,6 +134,21 @@
 
 <style>
   .activity-stats { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.5rem 0 1rem; }
+  .activity-digest-form {
+    margin-bottom: 0.85rem;
+    padding: 0.65rem 1rem;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    align-items: center;
+  }
+  .activity-digest-force {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+    color: #475569;
+  }
   .activity-create-form {
     margin-bottom: 1.25rem;
     padding: 0.85rem 1rem;

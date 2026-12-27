@@ -1,13 +1,14 @@
-{# Badge / +PN su Report incassi (stesso flusso estratti: create-from-statement). #}
+{# Badge / +PN su Report incassi (create o aggiorna da estratto). #}
 <div class="report-incassi-reg-pn-cell">
   {% if row.pn_note_id %}
-  <a
-    href="/note-pn/{{ row.pn_note_id }}"
-    class="status-badge status-badge--nota_pn js-pn-note-modal"
-    data-note-id="{{ row.pn_note_id }}"
-    title="Nota PN {{ row.reg_iva }}"
-    aria-label="Apri nota PN {{ row.reg_iva }}"
-  >PN {{ row.reg_iva }}</a>
+  <button
+    type="button"
+    class="status-badge status-badge--nota_pn js-pn-note-create-from-statement"
+    data-source="{{ canale }}"
+    data-row-id="{{ row.id }}"
+    title="Modifica nota PN {{ row.reg_iva }}"
+    aria-label="Modifica nota PN {{ row.reg_iva }}"
+  >PN {{ row.reg_iva }}</button>
   {% else %}
   {% if row.reg_pn %}<span class="muted report-incassi-reg-pn-num" title="Reg PN su estratto">{{ row.reg_pn }}</span>{% endif %}
   <button

@@ -78,8 +78,8 @@
         {% endfor %}
       </select>
     </label>
-    <label for="edit_reg_pn">Reg PN (modificabile)
-      <input id="edit_reg_pn" type="text" name="reg_pn" class="bank-input-light" value="{{ note.reg_pn }}" autocomplete="off" style="max-width:12rem;" />
+    <label for="edit_reg_pn" title="Vuoto al salvataggio: riassegna il progressivo numerico e aggiorna l'estratto collegato">Reg PN (modificabile; vuoto = riassegna)
+      <input id="edit_reg_pn" type="text" name="reg_pn" class="bank-input-light" value="{{ note.reg_pn }}" autocomplete="off" style="max-width:12rem;" placeholder="auto progressivo" />
     </label>
     <label for="edit_notes">Note
       <textarea id="edit_notes" name="notes" rows="5" class="bank-input-light">{{ note.notes }}</textarea>

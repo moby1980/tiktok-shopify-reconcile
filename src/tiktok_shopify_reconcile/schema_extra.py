@@ -152,6 +152,11 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
 
         CREATE INDEX IF NOT EXISTS idx_receipts_order ON receipts(shopify_order_id);
 
+        CREATE TABLE IF NOT EXISTS invoice_sequence (
+          year INTEGER PRIMARY KEY,
+          last_number INTEGER NOT NULL DEFAULT 0
+        );
+
         CREATE TABLE IF NOT EXISTS receipt_regiva_index (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           regiva_year INTEGER NOT NULL,
@@ -412,6 +417,12 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
 
         CREATE INDEX IF NOT EXISTS idx_activity_attachments_event ON activity_attachments(event_id);
         CREATE INDEX IF NOT EXISTS idx_activity_attachments_activity ON activity_attachments(activity_id);
+
+        CREATE TABLE IF NOT EXISTS app_kv (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
         """
     )
     cols = {row[1] for row in conn.execute("PRAGMA table_info(bank_transactions)").fetchall()}
@@ -431,6 +442,17 @@ def ensure_extended_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE bank_transactions ADD COLUMN order_label TEXT")
     if "report_note" not in cols:
         conn.execute("ALTER TABLE bank_transactions ADD COLUMN report_note TEXT")
+
+    receipt_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(receipts)").fetchall()
+    }
+    if receipt_cols:
+        if "invoice_year" not in receipt_cols:
+            conn.execute("ALTER TABLE receipts ADD COLUMN invoice_year INTEGER")
+        if "invoice_number" not in receipt_cols:
+            conn.execute("ALTER TABLE receipts ADD COLUMN invoice_number INTEGER")
+        if "invoice_pdf_relpath" not in receipt_cols:
+            conn.execute("ALTER TABLE receipts ADD COLUMN invoice_pdf_relpath TEXT")
 
     rri_cols = {
         row[1] for row in conn.execute("PRAGMA table_info(receipt_regiva_index)").fetchall()

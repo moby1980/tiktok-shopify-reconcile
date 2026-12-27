@@ -642,6 +642,9 @@ class TestReportIncassiWeb(unittest.TestCase):
             self.assertIn("Reg PN", resp.text)
             self.assertIn("js-pn-note-create-from-statement", resp.text)
             self.assertNotIn("js-report-incassi-note-modal", resp.text)
+            self.assertIn("Resoconto corrispettivi", resp.text)
+            self.assertIn("Chiusi", resp.text)
+            self.assertIn("Senza incasso (aperti)", resp.text)
 
             csv_resp = client.get("/report/incassi/export.csv?canale=bank")
             self.assertEqual(csv_resp.status_code, 200)
@@ -728,6 +731,8 @@ class TestReportIncassiWeb(unittest.TestCase):
             page = client.get("/report/incassi?canale=mancanti")
             self.assertEqual(page.status_code, 200, page.text[:500])
             self.assertIn("Senza incasso", page.text)
+            self.assertIn("Resoconto corrispettivi 2026", page.text)
+            self.assertIn("Senza incasso (aperti)", page.text)
             self.assertIn("#7101", page.text)
             self.assertNotIn("#7102", page.text)
             self.assertIn("js-pn-note-create-from-order", page.text)

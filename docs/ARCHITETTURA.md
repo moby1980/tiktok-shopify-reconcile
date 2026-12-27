@@ -1,4 +1,4 @@
-# Architettura del progetto tiktok-shopify-reconcile
+# Architettura del progetto Nixxis Hub
 
 Questo documento descrive **come funziona l’intero progetto**: scopo, flussi dati, moduli Python, schema SQLite e interfacce (CLI + web).
 
@@ -89,7 +89,7 @@ flowchart TB
 ## 3. Struttura del repository
 
 ```
-tiktok-shopify-reconcile/
+nixxis-hub/
 ├── data/                    # DB, PDF banca, ricevute (non sempre in git)
 ├── docs/
 │   └── ARCHITETTURA.md      # questo file
@@ -314,7 +314,7 @@ Le tabelle `/browse/*` mostrano intestazioni in **italiano compatto**, non i nom
 
 **Label ordine** (nome visibile, es. `#2190`): campo `order_label` / `order_name` su `shopify_orders`; in banca/PayPal anche `shopify_order_labels` (testo aggregato dopo il match).
 
-**Navigazione header**: abbreviazioni fisse (SH, Ord. TT, Pag. SH, …) in `base.html`; titolo prodotto **Shopify Hub** via `APP_NAME`.
+**Navigazione header**: abbreviazioni fisse (SH, Ord. TT, Pag. SH, …) in `base.html`; titolo prodotto **Nixxis Hub** via `APP_NAME`.
 
 Per aggiungere etichette a una nuova colonna: estendi il dizionario in `web_labels.py` per quella tabella (o `COMMON_COL_LABELS` se condivisa).
 

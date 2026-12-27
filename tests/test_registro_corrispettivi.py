@@ -229,7 +229,8 @@ class TestRegistroCorrispettiviModule(unittest.TestCase):
             self.assertIn("#5002", page.text)
             self.assertNotIn("Solo senza incasso", page.text)
             self.assertNotIn("+ PN", page.text)
-            self.assertIn("gestisci su Report incassi", page.text)
+            self.assertNotIn("gestisci su Report incassi", page.text)
+            self.assertNotIn("Senza incasso (bonifico)", page.text)
             self.assertIn("/report/incassi?canale=mancanti", page.text)
 
     def test_resolved_pn_note_is_giustificato(self) -> None:
@@ -255,7 +256,7 @@ class TestRegistroCorrispettiviModule(unittest.TestCase):
                    'manual', '2026-08-01', 'x')
                 """
             )
-            note_id, _prog = create_pn_note_from_shopify_order(
+            note_id, _prog, _created = create_pn_note_from_shopify_order(
                 conn, 6001, notes="cliente non ha pagato, anno prossimo"
             )
             rows_open, stats_open = load_registro_corrispettivi(db, 2026)
@@ -367,10 +368,11 @@ class TestRegistroCorrispettiviWeb(unittest.TestCase):
             self.assertNotIn("Esenti", page.text)
             self.assertIn("#3001", page.text)
             self.assertIn('value="2026"', page.text)
-            self.assertIn("Senza incasso (bonifico)", page.text)
-            # tiktok_shop non è bonifico → niente banner senza incasso
+            # Resoconto chiuso/aperto spostato su Report incassi
+            self.assertNotIn("Senza incasso (bonifico)", page.text)
             self.assertNotIn("gestisci su Report incassi", page.text)
             self.assertNotIn("Solo senza incasso", page.text)
+            self.assertIn("Report incassi", page.text)
 
             export = client.get("/registro-corrispettivi/export?year=2026")
             self.assertEqual(export.status_code, 200)
