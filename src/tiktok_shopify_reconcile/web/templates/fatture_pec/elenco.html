@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Fatture ricevute · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/td17/static/td17.css">
+<div class="td17" data-no-col-toggle>
+{% if flash %}<div class="flash {{ flash.kind }}" style="white-space:pre-line">{{ flash.msg }}</div>
+{% elif stato.errore %}<div class="flash err" style="white-space:pre-line">Ultimo aggiornamento non riuscito. {{ stato.errore }}</div>{% endif %}
+{% if scade is not none and scade <= 21 %}
+<div class="flash {{ 'err' if scade < 0 else 'warn' }}">La password PEC per i programmi di posta {{ 'è scaduta da ' ~ -scade if scade < 0 else 'scade tra ' ~ scade }} giorni.
+  Va prolungata o rigenerata su Aruba (Sicurezza → Password per programmi di posta), poi aggiornata nel file .env insieme a PEC_PASSWORD_SCADENZA.</div>
+{% endif %}
+<div class="head">
+  <h1>Fatture ricevute</h1>
+  <form method="post" action="/fatture-ricevute/aggiorna" class="js-wait-form" data-wait-message="Lettura della PEC in corso, può servire un minuto…">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <span class="muted small">{% if stato.ultimo %}Ultimo aggiornamento {{ stato.ultimo }}{% if stato.rimasti and stato.rimasti != '0' %}, restano {{ stato.rimasti }} messaggi{% endif %}{% else %}Mai aggiornate{% endif %} · ricevute dal {{ dal|data_it }}</span>
+    <button type="submit" class="primary">Aggiorna dalla PEC</button>
+  </form>
+</div>
+
+{% if inviati %}
+<section class="card">
+  <h2>I tuoi TD17/18/19 tornati dallo SDI</h2>
+  {% set da_segnare = inviati|selectattr('da_segnare')|list %}
+  <p>Riconosciuti {{ inviati|length }} documenti generati nell'hub: lo SDI li ha già ricevuti e accettati.</p>
+  {% set dubbi = inviati|rejectattr('ok')|list %}
+  {% if dubbi %}<div class="flash err"><b>Da controllare:</b><ul>
+    {% for v in dubbi %}<li><a href="/td17/fatture/{{ v.doc.invoice_id }}">{{ v.doc.numero }}</a> (fattura {{ v.doc.orig }}):
+      {% if v.ripetuto %}trasmesso {{ v.sdi|length }} volte{% else %}totale diverso, nell'hub {{ v.doc.totale|money }}{% endif %} —
+      {% for s in v.sdi %}<a href="/fatture-ricevute/{{ s.id }}">n. {{ s.numero }} del {{ s.data|data_it }}, {{ s.totale|money }} EUR</a>{{ ', ' if not loop.last }}{% endfor %}</li>{% endfor %}
+  </ul></div>{% endif %}
+  {% if da_segnare %}
+  <form method="post" action="/fatture-ricevute/esiti">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="small muted">{% for v in da_segnare %}{{ v.doc.numero }}{{ ', ' if not loop.last }}{% endfor %}</p>
+    <button class="primary">Segna {{ da_segnare|length }} come consegnati</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+<form class="filters" method="get">
+  <label>Mostra <select name="vista" onchange="this.form.submit()">
+    {% for k, t in VISTE.items() %}<option value="{{ k }}" {{ 'selected' if vista == k }}>{{ t }} ({{ conta[k] }})</option>{% endfor %}</select></label>
+  <label>Anno <select name="anno" onchange="this.form.submit()"><option value="">tutti</option>
+    {% for a in anni %}<option {{ 'selected' if a == anno }}>{{ a }}</option>{% endfor %}</select></label>
+  <label>Cerca <input name="q" value="{{ q }}" placeholder="fornitore, numero, P.IVA"></label>
+</form>
+{% if righe %}
+<table>
+  <thead><tr><th>Data</th><th>Ricevuta il</th><th>Fornitore</th><th>Tipo</th><th>Numero</th><th class="r">Imponibile</th><th class="r">IVA</th><th class="r">Totale</th></tr></thead>
+  <tbody>
+  {% for f in righe %}
+  <tr class="click" onclick="location='/fatture-ricevute/{{ f.id }}'">
+    <td>{{ f.data|data_it }}</td><td>{{ f.data_ricezione|data_it }}</td>
+    <td>{{ f.fornitore }} <span class="muted small">{{ f.paese }}{{ f.piva }}</span></td>
+    <td>{{ f.tipo }} <span class="muted small">{{ TIPI_DOC.get(f.tipo, '') }}</span></td>
+    <td><a href="/fatture-ricevute/{{ f.id }}">{{ f.numero }}</a></td>
+    <td class="r">{{ f.imponibile|money }}</td><td class="r">{{ f.imposta|money }}</td>
+    <td class="r">{{ f.totale|money }}{% if f.divisa != 'EUR' %} {{ f.divisa }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+  <tr class="tot"><td colspan="5">{{ righe|length }} documenti, note di credito sottratte</td><td class="r">{{ somme.imponibile|money }}</td><td class="r">{{ somme.imposta|money }}</td><td class="r">{{ somme.totale|money }}</td></tr>
+  </tbody>
+</table>
+{% else %}
+<p class="empty">{{ 'Nessuna fattura con questi filtri.' if conta.tutte else 'Premere «Aggiorna dalla PEC» per leggere le fatture. I messaggi della casella non vengono modificati.' }}</p>
+{% endif %}
+
+{% if notifiche %}
+<section class="card" style="margin-top:16px">
+  <h2>Ricevute ed esiti SDI</h2>
+  <table><thead><tr><th>Data</th><th>Esito</th><th>File</th><th>IdSdI</th><th>Errori</th></tr></thead><tbody>
+  {% for n in notifiche %}<tr><td>{{ n.data|data_it }}</td><td><span class="tag {{ 'err' if n.sigla == 'NS' else 'info' }}">{{ NOTIFICHE[n.sigla] }}</span></td><td>{{ n.nome_file }}</td><td>{{ n.id_sdi }}</td><td>{{ n.errori }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+{% endif %}
+{% if errori or altri %}
+<details class="card small" style="margin-top:16px" {{ 'open' if errori }}><summary>Messaggi SDI senza fattura</summary>
+  {% if errori %}<p><b>Non leggibili</b> (verranno riprovati al prossimo aggiornamento):</p><ul>{% for e in errori %}<li>Messaggio {{ e.uid }}: {{ e.dettaglio }}</li>{% endfor %}</ul>{% endif %}
+  {% if altri %}<p><b>Altri messaggi</b>:</p><ul>{% for a in altri %}<li>{{ a.n }} × {{ a.dettaglio }}</li>{% endfor %}</ul>{% endif %}
+</details>
+{% endif %}
+</div>
+{% endblock %}

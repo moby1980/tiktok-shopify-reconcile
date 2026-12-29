@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Fatture ai clienti · {{ APP_NAME }}{% endblock %}
+{% block content %}
+{% set p = request.url.path %}
+<link rel="stylesheet" href="/td17/static/td17.css">
+<div class="td17" data-no-col-toggle>
+<nav class="td17-menu" aria-label="Fatture ai clienti">
+  <a href="/fatture-clienti" class="{{ 'on' if not p.endswith(('/nuova', '/impostazioni')) }}">Fatture ai clienti</a>
+  <a href="/fatture-clienti/nuova" class="{{ 'on' if p.endswith('/nuova') }}">Nuova fattura</a>
+  <a href="/fatture-clienti/impostazioni" class="{{ 'on' if p.endswith('/impostazioni') }}">Impostazioni e invio</a>
+</nav>
+{% if flash %}<div class="flash {{ flash.kind }}">{{ flash.msg }}</div>{% endif %}
+{% block fc %}{% endblock %}
+</div>
+{% endblock %}

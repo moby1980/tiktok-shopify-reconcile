@@ -195,12 +195,7 @@
               <button type="submit" class="bank-btn-soft" style="font-size:0.85rem; padding:0.2rem 0.5rem;">Rigenera</button>
             </form>
             {% if not row.invoice_pdf_relpath %}
-            <button
-              type="button"
-              class="bank-btn-soft js-receipt-invoice-modal"
-              data-receipt-id="{{ row.receipt_id }}"
-              style="font-size:0.85rem; padding:0.2rem 0.5rem;"
-            >Fattura</button>
+            <a class="bank-btn-soft" href="/fatture-clienti/nuova?ricevuta={{ row.receipt_id }}" style="font-size:0.85rem; padding:0.2rem 0.5rem;" title="Fattura elettronica">Fattura</a>
             {% endif %}
             {% else %}
             <button
@@ -211,6 +206,7 @@
               class="bank-btn-soft"
               style="font-size:0.85rem; padding:0.2rem 0.5rem;"
             >Genera</button>
+            <a class="bank-btn-soft" href="/fatture-clienti/nuova?ordine={{ row.shopify_order_id }}" style="font-size:0.85rem; padding:0.2rem 0.5rem;" title="Fattura elettronica">Fattura</a>
             {% endif %}
           </td>
         </tr>

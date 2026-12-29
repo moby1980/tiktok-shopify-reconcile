@@ -1,0 +1,21 @@
+{% extends "fatture_clienti/base.html" %}
+{% block fc %}
+<div class="head"><h1>Fatture ai clienti</h1><div>
+  {% if anno %}<a class="btn" href="/fatture-clienti/zip?anno={{ anno }}">ZIP per il commercialista</a>{% endif %}
+  <a class="btn primary" href="/fatture-clienti/nuova">Nuova fattura</a></div></div>
+{% if solo_pdf %}<div class="flash warn"><b>Fatture create solo in PDF, mai passate dallo SDI:</b><ul>
+  {% for x in solo_pdf %}<li>{{ x.invoice_year }}/{{ '%04d' % x.invoice_number }}, ordine {{ x.order_name }}, {{ x.total_gross|money }} EUR:
+    <a href="/fatture-clienti/nuova?ordine={{ x.shopify_order_id }}">prepara la fattura elettronica</a> con lo stesso numero</li>{% endfor %}</ul></div>{% endif %}
+<p class="muted small">Per fatturare un ordine: <a href="/receipts">Ricevute e fatture</a> → pulsante <b>Fattura</b>.</p>
+{% if anni %}<form class="filters" method="get"><label>Anno <select name="anno" onchange="this.form.submit()"><option value="">tutti</option>
+  {% for a in anni %}<option {{ 'selected' if a == anno }}>{{ a }}</option>{% endfor %}</select></label></form>{% endif %}
+{% if righe %}
+<table><thead><tr><th>Numero</th><th>Data</th><th>Cliente</th><th>Ordine</th><th class="r">Imponibile</th><th class="r">IVA</th><th class="r">Totale</th><th>Stato</th></tr></thead><tbody>
+{% for f in righe %}{% set k = -1 if f.tipo == 'TD04' else 1 %}<tr class="click" onclick="location='/fatture-clienti/{{ f.id }}'">
+  <td><a href="/fatture-clienti/{{ f.id }}">{{ f.numero or 'bozza' }}</a>{% if f.tipo == 'TD04' %} <span class="muted small">nota di credito</span>{% endif %}</td>
+  <td>{{ f.data|data_it }}</td><td>{{ f.cliente }}</td><td>{{ f.ordine or '' }}</td>
+  <td class="r">{{ (k * f.calc.imponibile)|money }}</td><td class="r">{{ (k * f.calc.imposta)|money }}</td><td class="r">{{ (k * f.calc.totale)|money }}</td>
+  <td><span class="tag {{ STATI_FC[f.stato][1] }}">{{ STATI_FC[f.stato][0] }}</span></td></tr>{% endfor %}
+</tbody></table>
+{% else %}<p class="empty">Nessuna fattura elettronica.</p>{% endif %}
+{% endblock %}

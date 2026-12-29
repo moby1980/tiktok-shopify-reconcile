@@ -125,6 +125,30 @@ nixxis-hub/
 
 ## 4. Moduli e responsabilità
 
+### 4.0 `td17/` — fatture estere e XML TD17, TD18, TD19
+
+Modulo autonomo con pagine sotto `/td17`, collegato da `td17.web.installa(app, templates)`.
+
+- `web.py` pagine; `db.py` tabelle `td17_*` in `reconcile.db`; file in `data/td17/`.
+- `documento.py` regole per tipo (`TIPI`) e XML; `estrazione.py` lettura delle fatture (locale, AI su richiesta); `doppioni.py`; `fx.py` cambio BCE.
+- `trasferisci.py` importa i dati dal vecchio progetto `generatore-td17`.
+- I moduli usano sessione e token CSRF. **Non c’è login**, né qui né nel resto dell’hub: va aggiunto prima di pubblicarlo.
+
+### 4.0b `fatture_pec/` — fatture ricevute dalla PEC
+
+Pagine sotto `/fatture-ricevute`; sessione e CSRF sono quelli di `td17/web.py`.
+
+- `../pec.py` collegamento IMAP in sola lettura; `messaggi.py` busta PEC (accetta solo posta certificata dello SDI); `xml_sdi.py` lettura di fatture, metadati e notifiche, anche `.p7m`.
+- `archivio.py` tabelle `sdi_*`, file in `data/fatture_pec/`, confronto con `td17_docs`; `sincronizza.py` scarica solo i messaggi nuovi (chiave: casella, UIDVALIDITY, UID) e riprova quelli in errore.
+
+### 4.0c `fatture_clienti/` — fatture elettroniche emesse
+
+Pagine sotto `/fatture-clienti`; tabella `fc_fatture`, impostazioni `fc_*` in `td17_settings`.
+
+- `documento.py` regole, importi e XML TD01/TD04; `archivio.py` stati, numerazione (condivide `invoice_sequence` con le fatture PDF) e invio; `openapi.py` client di `sdi.openapi.it`; `pdf.py` copia di cortesia.
+- L’assegnazione del numero sta in una sola transazione: non chiamare lì funzioni che eseguono `ensure_extended_schema`, perché fanno commit.
+- Prima della chiamata lo stato diventa `in_invio`; se la risposta non arriva si passa solo da `verifica_invio`.
+
 ### 4.1 `pipeline.py` — cuore dell’import
 
 Funzione principale: `run_import(...)`.

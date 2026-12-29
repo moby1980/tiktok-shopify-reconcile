@@ -1,0 +1,32 @@
+{% extends "td17/base.html" %}
+{% block title %}Importa fattura · {{ APP_NAME }}{% endblock %}
+{% block td17 %}
+<h1>Importa dalla fattura del fornitore</h1>
+<form method="post" action="/td17/fatture/importa" enctype="multipart/form-data" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>File delle fatture estere (PDF, PNG o JPG) — puoi selezionarne più di uno, fino a {{ max_file }}
+    <input type="file" name="documento" accept=".pdf,.png,.jpg,.jpeg,.webp" multiple required>
+  </label>
+  <p class="muted small">
+    1. Il testo del PDF viene letto <b>sul server aziendale</b>: numero, data, valuta, importo, identificativo
+    fiscale e fornitore già in anagrafica.<br>
+    2. Se qualcosa manca (es. PDF scansionato o impaginazione insolita) potrai scegliere
+    <b>«Leggi con AI»</b>: solo in quel caso il documento viene inviato al servizio Claude di Anthropic.
+    {% if not ai %}<br><i>La lettura con AI non è configurata su questo server (variabile ANTHROPIC_API_KEY).</i>{% endif %}<br>
+    3. Ogni documento viene confrontato con le fatture già registrate: stesso file, oppure stesso numero e data
+    dello stesso fornitore (riconosciuto anche da partita IVA o denominazione).
+  </p>
+  <div class="actions"><button class="primary">Leggi fatture</button> <a href="/td17/fatture/nuova">Inserimento manuale</a></div>
+</form>
+{% if lotti %}
+<section class="card">
+  <h2>Caricamenti da completare</h2>
+  <ul>
+    {% for l in lotti %}
+    <li><a href="/td17/fatture/importa/lotto/{{ l.id }}">Caricamento del {{ l.creato }}</a> —
+      {{ l.da_fare }} di {{ l.totale }} documenti ancora da salvare o scartare</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

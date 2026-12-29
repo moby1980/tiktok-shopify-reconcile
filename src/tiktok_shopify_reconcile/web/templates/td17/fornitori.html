@@ -1,0 +1,28 @@
+{% extends "td17/base.html" %}
+{% block title %}Fornitori · {{ APP_NAME }}{% endblock %}
+{% block td17 %}
+<div class="head">
+  <h1>Fornitori esteri</h1>
+  <a class="btn primary" href="/td17/fornitori/nuovo">+ Nuovo fornitore</a>
+</div>
+{% if fornitori %}
+<table>
+  <thead><tr><th>Denominazione</th><th>Paese</th><th>Area</th><th>Id. fiscale</th><th>Categoria</th><th>Trattamento IVA</th><th class="r">Fatture</th></tr></thead>
+  <tbody>
+  {% for s in fornitori %}
+  <tr class="click" onclick="location='/td17/fornitori/{{ s.id }}'">
+    <td>{{ s.denominazione }}</td>
+    <td>{{ nome_paese(s.paese) }} ({{ s.paese }})</td>
+    <td><span class="tag {{ 'info' if s.area == 'UE' else '' }}">{{ s.area }}</span></td>
+    <td>{{ s.id_codice or '—' }}</td>
+    <td>{{ s.categoria or '' }}</td>
+    <td>{{ s.natura_default if s.natura_default else ('IVA ' ~ s.aliquota_default ~ '%') }}</td>
+    <td class="r">{{ s.n_fatture }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">Nessun fornitore. Inserire ad esempio il registrar del dominio, il provider email, la banca estera.</p>
+{% endif %}
+{% endblock %}

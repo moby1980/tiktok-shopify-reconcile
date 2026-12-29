@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Fattura {{ f.numero }} · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/td17/static/td17.css">
+<div class="td17" data-no-col-toggle>
+<p class="small"><a href="/fatture-ricevute">← Fatture ricevute</a></p>
+<div class="head">
+  <h1>{{ f.fornitore }} · {{ TIPI_DOC.get(f.tipo, f.tipo)|lower }} {{ f.numero }}</h1>
+  <div><a class="btn" href="/fatture-ricevute/{{ f.id }}/xml">Scarica XML</a>
+    {% if f.nome_file.lower().endswith('.p7m') %}<a class="btn" href="/fatture-ricevute/{{ f.id }}/originale">File firmato</a>{% endif %}</div>
+</div>
+{% if not f.per_noi %}<div class="flash warn">Il cliente indicato non corrisponde alla P.IVA o al codice fiscale nelle impostazioni delle fatture estere.</div>{% endif %}
+<div class="cols">
+  <section class="card"><h2>Fornitore</h2><dl>
+    <dt>Nome</dt><dd>{{ d.cedente.nome }}</dd><dt>P.IVA</dt><dd>{{ d.cedente.paese }}{{ d.cedente.piva }}</dd>
+    {% if d.cedente.cf %}<dt>Codice fiscale</dt><dd>{{ d.cedente.cf }}</dd>{% endif %}
+    <dt>Sede</dt><dd>{{ d.cedente.indirizzo }}</dd><dt>Cliente</dt><dd>{{ d.cliente.nome }}</dd></dl></section>
+  <section class="card"><h2>Documento</h2><dl>
+    <dt>Tipo</dt><dd>{{ f.tipo }} {{ TIPI_DOC.get(f.tipo, '') }}</dd><dt>Numero / data</dt><dd>{{ f.numero }} del {{ f.data|data_it }}</dd>
+    <dt>Ricevuta il</dt><dd>{{ f.data_ricezione|data_it }}</dd>{% if f.id_sdi %}<dt>IdSdI</dt><dd>{{ f.id_sdi }}</dd>{% endif %}
+    {% if c.causale %}<dt>Causale</dt><dd>{{ c.causale }}</dd>{% endif %}
+    {% for x in c.collegate %}<dt>Collegata a</dt><dd>{{ x.numero }}{% if x.data %} del {{ x.data|data_it }}{% endif %}</dd>{% endfor %}</dl></section>
+</div>
+<section class="card">
+  <h2>Righe</h2>
+  <table><thead><tr><th>Descrizione</th><th class="r">Q.tà</th><th class="r">Prezzo</th><th class="r">Totale</th><th>IVA</th></tr></thead><tbody>
+  {% for r in c.righe %}<tr><td>{{ r.descrizione }}</td><td class="r">{{ r.quantita }}</td><td class="r">{{ r.prezzo }}</td><td class="r">{{ r.totale|money }}</td><td>{{ r.iva }}</td></tr>{% endfor %}
+  </tbody></table>
+  <table class="riep"><thead><tr><th>Aliquota / Natura</th><th class="r">Imponibile</th><th class="r">Imposta</th><th>Riferimento</th></tr></thead><tbody>
+  {% for r in c.riepiloghi %}<tr><td>{{ r.natura or (r.aliquota|string ~ '%') }}</td><td class="r">{{ r.imponibile|money }}</td><td class="r">{{ r.imposta|money }}</td><td>{{ r.rif }}</td></tr>{% endfor %}
+  <tr class="tot"><td>Totale documento{% if f.tipo in ('TD04', 'TD08') %} (nota di credito){% endif %}</td><td class="r">{{ c.imponibile|money }}</td><td class="r">{{ c.imposta|money }}</td><td><b>{{ c.totale|money }} {{ f.divisa }}</b></td></tr>
+  </tbody></table>
+</section>
+{% if c.pagamenti %}<section class="card"><h2>Pagamento</h2><ul>
+  {% for p in c.pagamenti %}<li>{{ p.modo }}{% if p.importo %}: {{ p.importo|money }} {{ f.divisa }}{% endif %}{% if p.scadenza %}, scadenza {{ p.scadenza|data_it }}{% endif %}{% if p.iban %}, IBAN {{ p.iban }}{% endif %}</li>{% endfor %}
+</ul></section>{% endif %}
+{% if c.allegati %}<section class="card"><h2>Allegati</h2><ul>
+  {% for a in c.allegati %}<li><a href="/fatture-ricevute/{{ f.id }}/allegato/{{ loop.index0 }}">{{ a.nome or 'allegato' }}</a></li>{% endfor %}
+</ul></section>{% endif %}
+</div>
+{% endblock %}

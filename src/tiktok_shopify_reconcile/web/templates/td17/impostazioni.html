@@ -1,0 +1,43 @@
+{% extends "td17/base.html" %}
+{% block title %}Impostazioni · {{ APP_NAME }}{% endblock %}
+{% block td17 %}
+<h1>Impostazioni</h1>
+<form method="post" action="/td17/impostazioni" class="card grid">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset class="span2">
+    <legend>Azienda (CessionarioCommittente)</legend>
+    <label class="span2">Denominazione * <input name="azienda_denominazione" value="{{ s.azienda_denominazione }}" maxlength="80"></label>
+    <label>Partita IVA * <input name="azienda_piva" value="{{ s.azienda_piva }}" maxlength="11" pattern="\d{11}"></label>
+    <label>Codice fiscale <input name="azienda_cf" value="{{ s.azienda_cf }}" maxlength="16"></label>
+    <label>Indirizzo * <input name="azienda_indirizzo" value="{{ s.azienda_indirizzo }}" maxlength="60"></label>
+    <label>Numero civico <input name="azienda_numero_civico" value="{{ s.azienda_numero_civico }}" maxlength="8"></label>
+    <label>CAP * <input name="azienda_cap" value="{{ s.azienda_cap }}" maxlength="5" pattern="\d{5}"></label>
+    <label>Comune * <input name="azienda_comune" value="{{ s.azienda_comune }}" maxlength="60"></label>
+    <label>Provincia (sigla) <input name="azienda_provincia" value="{{ s.azienda_provincia }}" maxlength="2"></label>
+  </fieldset>
+  <fieldset class="span2">
+    <legend>Trasmissione SDI</legend>
+    <label>IdTrasmittente – paese <input name="trasmittente_paese" value="{{ s.trasmittente_paese }}" maxlength="2"></label>
+    <label>IdTrasmittente – codice <input name="trasmittente_codice" value="{{ s.trasmittente_codice }}" maxlength="28">
+      <small class="muted">Vuoto = Partita IVA azienda. Se invia un intermediario, il suo codice fiscale.</small></label>
+    <label>Codice destinatario <input name="codice_destinatario" value="{{ s.codice_destinatario }}" maxlength="7">
+      <small class="muted">Il documento è recapitato all'azienda stessa: indicare il proprio codice SDI, oppure 0000000.</small></label>
+    <label>PEC destinatario <input name="pec_destinatario" value="{{ s.pec_destinatario }}" type="email">
+      <small class="muted">Usata solo con codice 0000000.</small></label>
+    <label>Prossimo progressivo d'invio <input value="{{ s.progressivo_invio_next }}" disabled></label>
+  </fieldset>
+  <fieldset class="span2">
+    <legend>Regole documento</legend>
+    <label>Aliquota IVA predefinita % <input name="aliquota_default" value="{{ s.aliquota_default }}" inputmode="decimal"></label>
+    <label>Formato numerazione TD17 <input name="numerazione_formato" value="{{ s.numerazione_formato }}" maxlength="40">
+      <small class="muted">Es. TD17/{anno}/{n:04d} → TD17/2026/0001 (max 20 caratteri). Progressivo annuale.</small></label>
+    <label>Formato numerazione TD18 <input name="numerazione_formato_td18" value="{{ s.numerazione_formato_td18 }}" maxlength="40"></label>
+    <label>Formato numerazione TD19 <input name="numerazione_formato_td19" value="{{ s.numerazione_formato_td19 }}" maxlength="40"></label>
+    <label>Regime fiscale fornitore estero <input name="regime_fiscale_fornitore" value="{{ s.regime_fiscale_fornitore }}" maxlength="4"></label>
+    <label>IdCodice di ripiego (fornitore senza id. fiscale) <input name="idcodice_fallback" value="{{ s.idcodice_fallback }}" maxlength="28"></label>
+  </fieldset>
+  <p class="span2 muted small">Validazione con schema XSD ufficiale: <b>{{ 'attiva' if xsd else 'non attiva' }}</b>
+    {% if not xsd %}(copiare Schema_VFPR12.xsd nella cartella <code>src/tiktok_shopify_reconcile/td17/schemas/</code>, istruzioni in LEGGIMI.txt){% endif %}.</p>
+  <div class="span2 actions"><button class="primary">Salva</button></div>
+</form>
+{% endblock %}

@@ -1,0 +1,46 @@
+{% extends "fatture_clienti/base.html" %}
+{% macro azione(nome, testo, classe='', conferma='') %}<form method="post" action="/fatture-clienti/{{ f.id }}/{{ nome }}" style="display:inline" {% if conferma %}onsubmit="return confirm('{{ conferma }}')"{% endif %}><input type="hidden" name="csrf" value="{{ csrf }}"><button class="{{ classe }}">{{ testo }}</button></form>{% endmacro %}
+{% block fc %}
+<div class="head"><h1>{{ TIPI_FC[f.tipo] }} {{ f.numero or 'in bozza' }} <span class="tag {{ STATI_FC[f.stato][1] }}">{{ STATI_FC[f.stato][0] }}</span></h1>
+  <div>{% if modificabile %}<a class="btn" href="/fatture-clienti/{{ f.id }}/modifica">Modifica</a>{% endif %}
+  {% if f.numero %}<a class="btn" href="/fatture-clienti/{{ f.id }}/pdf" target="_blank" rel="noopener">PDF di cortesia</a>{% endif %}
+  {% if f.xml %}<a class="btn" href="/fatture-clienti/{{ f.id }}/xml">XML</a>{% endif %}</div></div>
+{% if errori %}<div class="flash err"><b>Da completare:</b><ul>{% for e in errori %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+{% for a in avvisi %}<div class="flash warn">{{ a }}</div>{% endfor %}
+{% if f.nota %}<div class="flash {{ 'err' if f.stato in ('scartata', 'in_invio') else 'warn' }}">{{ f.nota }}</div>{% endif %}
+<section class="card"><h2>Che cosa fare</h2>
+{% if modificabile and not f.xml %}
+  <p>{% if f.numero %}Rigenera il file: il numero resta {{ f.numero }}.{% else %}Controlla i dati, poi genera il file. In questo momento viene assegnato il numero.{% endif %}</p>
+  {% if not errori %}{{ azione('emetti', 'Genera XML', 'primary') }}{% endif %}
+{% elif f.stato == 'scartata' %}
+  <p>Lo SDI l'ha scartata: è come se non fosse mai stata emessa. Correggi i dati e rigenera il file entro 5 giorni, con lo stesso numero e la stessa data.</p>{{ azione('emetti', 'Rigenera XML') }}
+{% elif f.stato == 'emessa' %}
+  {% if not token %}<p>Per inviarla dall'hub serve il collegamento con Openapi: <a href="/fatture-clienti/impostazioni">Impostazioni e invio</a>. In alternativa scarica l'XML e caricalo sul portale Fatture e Corrispettivi → Trasmissione.</p>
+  {% elif ambiente == 'prova' %}<p>Ambiente di <b>prova</b>: il file viene controllato da Openapi ma non arriva allo SDI.{% if f.prova_uuid %} Ultima prova: <b>{{ f.prova_esito }}</b>.{% endif %}</p>{{ azione('prova', 'Invia in prova', 'primary') }}
+  {% else %}<form method="post" action="/fatture-clienti/{{ f.id }}/invia" class="js-wait-form" data-wait-message="Invio in corso…">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p><label class="spunta"><input type="checkbox" name="conferma" value="1" required><span>Confermo l'invio <b>reale</b> allo SDI di {{ f.numero }} a {{ f.cliente }} per {{ f.calc.totale|money }} EUR. Dopo non si può più modificare.</span></label></p>
+    <button class="primary">Invia allo SDI</button></form>{% endif %}
+{% elif f.stato == 'in_invio' %}<p>L'invio si è interrotto e non si sa se la fattura è arrivata. Non viene rispedita finché non si verifica.</p>{{ azione('verifica', 'Verifica invio', 'primary') }}
+{% elif f.stato == 'inviata' %}<p>Inviata il {{ f.inviata_il|data_it }}. Lo SDI risponde di solito in poco tempo, al massimo in 5 giorni.</p>{{ azione('esito', 'Aggiorna esito', 'primary') }}
+{% else %}
+  <p>{% if f.stato == 'non_recapitata' %}La fattura è <b>emessa e valida</b>, ma lo SDI non è riuscito a recapitarla: avvisa il cliente che la trova nella sua area riservata dell'Agenzia delle Entrate.{% else %}Consegnata al cliente.{% endif %}</p>
+  {% if f.tipo == 'TD01' %}{{ azione('nota-credito', 'Crea nota di credito') }}{% endif %}
+{% endif %}
+{% if f.stato in ('bozza', 'emessa') and f.uuid_vecchi == '[]' %} {{ azione('elimina', 'Elimina', '', 'Eliminare questa fattura?') }}{% endif %}
+</section>
+<div class="cols">
+<section class="card"><h2>Cliente</h2><dl><dt>Nome</dt><dd>{{ f.cliente }}</dd>{% if f.piva %}<dt>P.IVA</dt><dd>{{ f.piva }}</dd>{% endif %}
+  {% if f.cf %}<dt>Codice fiscale</dt><dd>{{ f.cf }}</dd>{% endif %}<dt>Sede</dt><dd>{{ f.indirizzo }}, {{ f.cap }} {{ f.comune }} {{ f.provincia or '' }}</dd>
+  <dt>Recapito</dt><dd>{{ f.codice_destinatario or f.pec or 'solo area riservata' }}</dd></dl></section>
+<section class="card"><h2>Documento</h2><dl><dt>Data</dt><dd>{{ f.data|data_it }}</dd>{% if f.ordine %}<dt>Ordine</dt><dd><a href="/shopify/order/{{ f.shopify_order_id }}">{{ f.ordine }}</a>{% if f.data_operazione %} pagato il {{ f.data_operazione|data_it }}{% endif %}</dd>{% endif %}
+  {% if f.collegata_numero %}<dt>Riferita a</dt><dd><a href="/fatture-clienti/{{ f.collegata_id }}">{{ f.collegata_numero }}</a> del {{ f.collegata_data|data_it }}</dd>{% endif %}
+  {% if f.causale %}<dt>Causale</dt><dd>{{ f.causale }}</dd>{% endif %}<dt>Pagamento</dt><dd>{{ PAGAMENTI.get(f.pagamento or '') }}</dd>
+  {% if f.sdi_id %}<dt>IdSdI</dt><dd>{{ f.sdi_id }}</dd>{% endif %}
+  {% for n in note %}<dt>Nota di credito</dt><dd><a href="/fatture-clienti/{{ n.id }}">{{ n.numero or 'bozza' }}</a>, {{ n.calc.totale|money }} EUR</dd>{% endfor %}</dl></section></div>
+<section class="card"><h2>Righe</h2>
+<table><thead><tr><th>Descrizione</th><th class="r">Q.tà</th><th class="r">Prezzo {{ 'IVA incl.' if f.ivati else 'IVA escl.' }}</th><th class="r">Imponibile</th><th class="r">IVA</th></tr></thead><tbody>
+{% for r in f.calc.righe %}<tr><td>{{ r.descrizione }}</td><td class="r">{{ r.quantita }}</td><td class="r">{{ r.prezzo|money }}</td><td class="r">{{ r.totale|money }}</td><td class="r">{{ r.aliquota }}%</td></tr>{% endfor %}</tbody></table>
+<table class="riep"><tbody>{% for r in f.calc.riepiloghi %}<tr><td>IVA {{ r.aliquota }}%</td><td class="r">{{ r.imponibile|money }}</td><td class="r">{{ r.imposta|money }}</td></tr>{% endfor %}
+<tr class="tot"><td>Totale EUR</td><td></td><td class="r">{{ f.calc.totale|money }}</td></tr></tbody></table></section>
+{% endblock %}

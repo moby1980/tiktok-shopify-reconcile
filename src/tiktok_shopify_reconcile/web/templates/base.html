@@ -880,6 +880,9 @@
     or nav_path.startswith('/note-pn')
     or nav_path.startswith('/report/incassi')
     or nav_path.startswith('/registro-corrispettivi')
+    or nav_path.startswith('/td17')
+    or nav_path.startswith('/fatture-ricevute')
+    or nav_path.startswith('/fatture-clienti')
   ) %}
   {% set nav_sped = nav_path.startswith('/shipping') %}
   <header>
@@ -920,6 +923,10 @@
         <a href="/note-pn" role="menuitem"{% if nav_path.startswith('/note-pn') %} class="is-active"{% endif %}>Note PN</a>
         <a href="{{ work_year_report_incassi_url }}" role="menuitem"{% if nav_path.startswith('/report/incassi') %} class="is-active"{% endif %}>Report incassi</a>
         <a href="{{ work_year_registro_corrispettivi_url }}" role="menuitem"{% if nav_path.startswith('/registro-corrispettivi') %} class="is-active"{% endif %}>Registro corrispettivi</a>
+        <div class="nav-drop-sep"></div>
+        <a href="/fatture-clienti" role="menuitem"{% if nav_path.startswith('/fatture-clienti') %} class="is-active"{% endif %}>Fatture ai clienti</a>
+        <a href="/fatture-ricevute" role="menuitem"{% if nav_path.startswith('/fatture-ricevute') %} class="is-active"{% endif %}>Fatture ricevute (PEC)</a>
+        <a href="/td17" role="menuitem"{% if nav_path.startswith('/td17') %} class="is-active"{% endif %}>Fatture estere (TD17-18-19)</a>
       </div>
     </div>
     <div class="nav-drop{% if nav_sped %} is-active{% endif %}">

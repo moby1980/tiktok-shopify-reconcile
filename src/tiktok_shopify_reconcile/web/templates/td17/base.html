@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+{% set p = request.url.path %}
+<link rel="stylesheet" href="/td17/static/td17.css">
+<div class="td17" data-no-col-toggle>
+  <nav class="td17-menu" aria-label="Fatture estere">
+    <a href="/td17" class="{{ 'on' if p == '/td17' }}">Scadenze</a>
+    <a href="/td17/fatture" class="{{ 'on' if p.startswith('/td17/fatture') }}">Fatture estere</a>
+    <a href="/td17/fornitori" class="{{ 'on' if p.startswith('/td17/fornitori') }}">Fornitori</a>
+    <a href="/td17/registro" class="{{ 'on' if p.startswith('/td17/registro') }}">Registro</a>
+    <a href="/td17/impostazioni" class="{{ 'on' if p.startswith('/td17/impostazioni') }}">Impostazioni</a>
+  </nav>
+  {% if flash %}<div class="flash {{ flash.kind }}">{{ flash.msg }}</div>{% endif %}
+  {% block td17 %}{% endblock %}
+</div>
+<script src="/td17/static/td17.js"></script>
+{% endblock %}

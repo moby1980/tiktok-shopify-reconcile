@@ -1,0 +1,23 @@
+{% extends "fatture_clienti/base.html" %}
+{% block fc %}
+<h1>Impostazioni e invio</h1>
+<section class="card"><h2>Openapi</h2>
+<p>Token nel file .env: <span class="tag {{ 'ok' if token else 'warn' }}">{{ 'presente' if token else 'manca' }}</span> · Ambiente: <span class="tag {{ 'err' if ambiente == 'reale' else 'info' }}">{{ ambiente }}</span></p>
+{% if not token %}<p>Aggiungi al file <code>.env</code>, poi riavvia l'hub: <code>OPENAPI_SDI_TOKEN=</code> seguito dal token di prova e <code>OPENAPI_SDI_AMBIENTE=prova</code>.</p>
+{% else %}<form method="post" action="/fatture-clienti/openapi" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="cosa" value="controlla">Prova il collegamento</button></form>
+<form method="post" action="/fatture-clienti/openapi" class="inline" style="margin-top:12px"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <label class="grow">Email dell'azienda per Openapi <input type="email" name="email" required></label><button name="cosa" value="registra">Abilita la P.IVA all'invio</button></form>
+<p class="muted small">Si fa una volta per ambiente. Invia a Openapi P.IVA, nome ed email; non attiva firma né conservazione e non cambia la ricezione delle fatture sulla PEC.</p>{% endif %}
+</section>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+<section class="card"><h2>Dati aggiuntivi della tua azienda</h2>
+<p class="muted small">Nome, P.IVA e sede si modificano in <a href="/td17/impostazioni">Fatture estere → Impostazioni</a>.</p><div class="grid">
+<label>Regime fiscale <input name="fc_regime" value="{{ s.fc_regime or 'RF01' }}"></label>
+<label>IBAN per i bonifici <input name="fc_iban" value="{{ s.fc_iban or '' }}"></label>
+<label>REA, provincia <input name="fc_rea_ufficio" value="{{ s.fc_rea_ufficio or '' }}" maxlength="2"></label>
+<label>REA, numero <input name="fc_rea_numero" value="{{ s.fc_rea_numero or '' }}"></label>
+<label>Capitale sociale <input name="fc_capitale" value="{{ s.fc_capitale or '' }}"></label>
+<label>Soci <select name="fc_socio_unico">{% for k, t in (('', 'non indicato'), ('SU', 'socio unico'), ('SM', 'più soci')) %}<option value="{{ k }}" {{ 'selected' if (s.fc_socio_unico or '') == k }}>{{ t }}</option>{% endfor %}</select></label>
+<label>Stato <select name="fc_liquidazione">{% for k, t in (('LN', 'non in liquidazione'), ('LS', 'in liquidazione')) %}<option value="{{ k }}" {{ 'selected' if (s.fc_liquidazione or 'LN') == k }}>{{ t }}</option>{% endfor %}</select></label>
+</div><p class="muted small">RF01 = regime ordinario. Per le società REA e capitale vanno indicati in fattura.</p><button class="primary">Salva</button></section></form>
+{% endblock %}

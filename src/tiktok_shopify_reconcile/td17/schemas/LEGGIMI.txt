@@ -1,0 +1,9 @@
+Cartella per lo schema XSD ufficiale FatturaPA (facoltativo ma consigliato).
+
+1. Scaricare dal sito fatturapa.gov.it / agenziaentrate.gov.it (Specifiche tecniche
+   fattura elettronica 1.9) il file Schema_VFPR12.xsd e copiarlo qui.
+2. Lo schema importa xmldsig-core-schema.xsd da w3.org: scaricare anche quel file in
+   questa cartella e, dentro Schema_VFPR12.xsd, cambiare l'attributo schemaLocation
+   dell'<xs:import> in "xmldsig-core-schema.xsd" (l'app non accede alla rete per validare).
+3. Riavviare l'app: in Impostazioni comparirà "Validazione ... attiva" e ogni XML
+   generato sarà controllato contro lo schema.

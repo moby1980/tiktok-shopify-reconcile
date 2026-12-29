@@ -1,0 +1,102 @@
+{% extends "td17/base.html" %}
+{% block title %}Fattura {{ v.inv.numero }} · {{ APP_NAME }}{% endblock %}
+{% block td17 %}
+{% set inv = v.inv %}{% set sup = v.sup %}{% set doc = v.doc %}{% set c = v.calc %}
+{% set bloccata = doc and doc.stato in ('inviato', 'consegnato') %}
+<div class="head">
+  <h1>{{ sup.denominazione }} · {{ 'nota di credito' if inv.nota_credito else 'fattura' }} {{ inv.numero }}</h1>
+  <div>
+    {% if not bloccata %}<a class="btn" href="/td17/fatture/{{ inv.id }}/modifica">Modifica</a>{% endif %}
+    {% if inv.allegato %}<a class="btn" href="/td17/fatture/{{ inv.id }}/allegato" target="_blank">Originale</a>{% endif %}
+  </div>
+</div>
+
+<div class="cols">
+  <section class="card">
+    <h2>Fattura ricevuta</h2>
+    <dl>
+      <dt>Fornitore</dt><dd>{{ sup.denominazione }} — {{ nome_paese(sup.paese) }} <span class="tag">{{ v.area }}</span></dd>
+      <dt>Id. fiscale</dt><dd>{{ sup.id_codice or '— (valore di ripiego)' }}</dd>
+      <dt>Numero / data</dt><dd>{{ inv.numero }} del {{ inv.data|data_it }}</dd>
+      <dt>Ricevuta il</dt><dd>{{ inv.data_ricezione|data_it }}</dd>
+      {% if inv.data_operazione %}<dt>Effettuazione</dt><dd>{{ inv.data_operazione|data_it }}</dd>{% endif %}
+      {% if inv.valuta != 'EUR' %}<dt>Cambio</dt><dd>{{ inv.valuta }} {{ inv.cambio }} per 1 EUR{% if inv.cambio_data %} ({{ inv.cambio_data|data_it }}){% endif %}</dd>{% endif %}
+      {% if inv.note %}<dt>Note</dt><dd>{{ inv.note }}</dd>{% endif %}
+    </dl>
+  </section>
+  <section class="card">
+    <h2>Documento {{ inv.tipo }}</h2>
+    <dl>
+      <dt>Acquisto</dt><dd>{{ TIPI[inv.tipo].acquisto }}</dd>
+      <dt>Tipo</dt><dd>{{ inv.tipo }} – {{ 'integrazione' if v.da_ricezione else 'autofattura' }}{% if inv.nota_credito %} (nota di credito, importi negativi){% endif %}</dd>
+      <dt>Data documento</dt><dd>{{ v.data_doc|data_it }} <small class="muted">({{ 'data ricezione' if v.da_ricezione else 'data effettuazione' }})</small></dd>
+      <dt>Fattura collegata</dt><dd>n. {{ inv.numero }} del {{ inv.data|data_it }} <small class="muted">(nel blocco DatiFattureCollegate)</small></dd>
+      <dt>Termine invio</dt><dd>{{ v.scadenza|data_it }} <small class="muted">(consigliato entro {{ v.fine_mese|data_it }})</small></dd>
+      {% if doc %}
+      <dt>Numero</dt><dd><b>{{ doc.numero }}</b></dd>
+      <dt>File</dt><dd><a href="/td17/doc/{{ doc.id }}/xml">{{ doc.nome_file }}</a> · <a href="/td17/doc/{{ doc.id }}/xml?inline=1" target="_blank">visualizza</a></dd>
+      <dt>Stato</dt><dd>{% set st = STATI[doc.stato] %}<span class="tag {{ st[1] }}">{{ st[0] }}</span>{% if doc.sdi_id %} · IdSdI {{ doc.sdi_id }}{% endif %}{% if doc.sdi_data %} del {{ doc.sdi_data|data_it }}{% endif %}</dd>
+      {% if doc.sdi_note %}<dt>Note SDI</dt><dd>{{ doc.sdi_note }}</dd>{% endif %}
+      {% else %}
+      <dt>Numero</dt><dd class="muted">assegnato alla generazione</dd>
+      {% endif %}
+    </dl>
+    {% if errori %}
+      <div class="flash err"><b>Da correggere prima della generazione:</b><ul>{% for e in errori %}<li>{{ e }}</li>{% endfor %}</ul></div>
+    {% elif not bloccata %}
+      {% if doc and doc.tipo != inv.tipo %}<p class="flash err">L'XML attuale è ancora un {{ doc.tipo }}: va generato di nuovo come {{ inv.tipo }}, con un numero della sua serie. Fallo solo se il {{ doc.tipo }} non è già stato trasmesso.</p>{% endif %}
+      <form method="post" action="/td17/fatture/{{ inv.id }}/genera">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="primary">{% if doc and doc.tipo == inv.tipo %}Rigenera XML (stesso numero){% else %}Genera XML {{ inv.tipo }}{% endif %}</button>
+      </form>
+    {% endif %}
+  </section>
+</div>
+
+{% if c %}
+<section class="card">
+  <h2>Righe e riepilogo IVA (EUR)</h2>
+  <table>
+    <thead><tr><th>#</th><th>Descrizione</th><th class="r">Q.tà</th><th class="r">Prezzo {{ inv.valuta }}</th><th class="r">Totale EUR</th><th>IVA</th></tr></thead>
+    <tbody>
+    {% for r in c.righe %}
+    <tr><td>{{ r.numero }}</td><td>{{ r.descrizione }}</td><td class="r">{{ r.quantita }}</td><td class="r">{{ r.prezzo_orig|money }}</td><td class="r">{{ r.totale_eur|money }}</td><td>{{ r.natura or (r.aliquota|string ~ '%') }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <table class="riep">
+    <thead><tr><th>Aliquota / Natura</th><th class="r">Imponibile</th><th class="r">Imposta</th><th>Riferimento normativo</th></tr></thead>
+    <tbody>
+    {% for rp in c.riepiloghi %}
+    <tr><td>{{ rp.natura or (rp.aliquota|string ~ '%') }}</td><td class="r">{{ rp.imponibile|money }}</td><td class="r">{{ rp.imposta|money }}</td><td>{{ rp.rif_normativo }}</td></tr>
+    {% endfor %}
+    <tr class="tot"><td>Totale documento</td><td class="r">{{ c.imponibile|money }}</td><td class="r">{{ c.imposta|money }}</td><td><b>{{ c.totale|money }} EUR</b></td></tr>
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if doc %}
+<section class="card">
+  <h2>Esito SDI</h2>
+  <form method="post" action="/td17/doc/{{ doc.id }}/stato" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Stato
+      <select name="stato">
+        {% for k in ['generato','inviato','consegnato','scartato'] %}<option value="{{ k }}" {{ 'selected' if doc.stato == k }}>{{ STATI[k][0] }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>IdSdI <input name="sdi_id" value="{{ doc.sdi_id or '' }}"></label>
+    <label>Data <input type="date" name="sdi_data" value="{{ doc.sdi_data or '' }}"></label>
+    <label class="grow">Note (es. motivo scarto) <input name="sdi_note" value="{{ doc.sdi_note or '' }}"></label>
+    <button>Aggiorna</button>
+  </form>
+  <p class="muted small">Dopo uno scarto correggere i dati e rigenerare: il numero del documento resta lo stesso, cambia il progressivo d'invio.</p>
+</section>
+{% elif not doc %}
+<form method="post" action="/td17/fatture/{{ inv.id }}/elimina" onsubmit="return confirm('Eliminare la fattura?')">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="link danger">Elimina fattura</button>
+</form>
+{% endif %}
+{% endblock %}

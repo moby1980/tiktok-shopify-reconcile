@@ -1,0 +1,53 @@
+{% extends "td17/base.html" %}
+{% block title %}Fatture estere · {{ APP_NAME }}{% endblock %}
+{% block td17 %}
+<div class="head">
+  <h1>Fatture estere ricevute</h1>
+  <div><a class="btn" href="/td17/fatture/nuova">+ Inserimento manuale</a> <a class="btn primary" href="/td17/fatture/importa">⇪ Importa fattura (PDF)</a></div>
+</div>
+<form class="filters" method="get">
+  <label>Anno ricezione
+    <select name="anno" onchange="this.form.submit()">
+      <option value="">tutti</option>
+      {% for a in anni %}<option {{ 'selected' if anno|string == a }}>{{ a }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Tipo
+    <select name="tipo" onchange="this.form.submit()">
+      <option value="">tutti</option>
+      {% for k, t in TIPI.items() %}<option value="{{ k }}" {{ 'selected' if tipo == k }}>{{ k }} – {{ t.breve }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Stato
+    <select name="stato" onchange="this.form.submit()">
+      <option value="">tutti</option>
+      <option value="da_elaborare" {{ 'selected' if stato == 'da_elaborare' }}>Da elaborare</option>
+      {% for k in ['generato','inviato','consegnato','scartato'] %}
+      <option value="{{ k }}" {{ 'selected' if stato == k }}>{{ STATI[k][0] }}</option>
+      {% endfor %}
+    </select>
+  </label>
+</form>
+{% if fatture %}
+<table>
+  <thead><tr><th>Ricevuta il</th><th>Fornitore</th><th>Fattura estera</th><th class="r">Importo orig.</th><th class="r">Imponibile EUR</th><th class="r">IVA</th><th>Tipo</th><th>Numero documento</th><th>Stato</th></tr></thead>
+  <tbody>
+  {% for f in fatture %}
+  <tr class="click" onclick="location='/td17/fatture/{{ f.inv.id }}'">
+    <td>{{ f.inv.data_ricezione|data_it }}</td>
+    <td>{{ f.sup.denominazione }} <span class="tag">{{ f.area }}</span></td>
+    <td>{{ f.inv.numero }} del {{ f.inv.data|data_it }}</td>
+    <td class="r">{% if f.calc %}{{ f.inv.valuta }} {{ f.calc.totale_valuta|money }}{% endif %}</td>
+    <td class="r">{{ f.calc.imponibile|money if f.calc }}</td>
+    <td class="r">{{ f.calc.imposta|money if f.calc }}</td>
+    <td>{{ f.inv.tipo }}{% if f.inv.nota_credito %} <span class="tag">nota credito</span>{% endif %}</td>
+    <td>{{ f.doc.numero if f.doc else '—' }}</td>
+    <td>{% set st = STATI[f.doc.stato if f.doc else none] %}<span class="tag {{ st[1] }}">{{ st[0] }}</span></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">Nessuna fattura trovata.</p>
+{% endif %}
+{% endblock %}

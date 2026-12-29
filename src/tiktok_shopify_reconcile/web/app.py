@@ -225,6 +225,9 @@ from tiktok_shopify_reconcile.report_incassi import (
     normalize_report_channel,
     report_incassi_csv,
 )
+from tiktok_shopify_reconcile.fatture_clienti import web as fatture_clienti_web
+from tiktok_shopify_reconcile.fatture_pec import web as fatture_pec_web
+from tiktok_shopify_reconcile.td17 import web as td17_web
 from tiktok_shopify_reconcile.tiktok import _parse_amount_eur_like
 
 PKG_DIR = Path(__file__).resolve().parent
@@ -705,6 +708,10 @@ def _template_response(request: Request, name: str, context: dict, *args, **kwar
 
 
 templates.TemplateResponse = _template_response
+
+td17_web.installa(app, templates)
+fatture_pec_web.installa(app)
+fatture_clienti_web.installa(app)
 
 
 def _format_iso_date_to_it(value: object) -> object:

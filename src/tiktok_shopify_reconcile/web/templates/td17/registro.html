@@ -1,0 +1,32 @@
+{% extends "td17/base.html" %}
+{% block title %}Registro {{ anno }} · {{ APP_NAME }}{% endblock %}
+{% block td17 %}
+<div class="head">
+  <h1>Registro documenti {{ anno }}</h1>
+  <form method="get"><select name="anno" onchange="this.form.submit()">
+    {% for a in anni %}<option {{ 'selected' if a == anno }}>{{ a }}</option>{% endfor %}
+  </select></form>
+</div>
+<p class="muted">TD17, TD18 e TD19 hanno ciascuno la propria numerazione progressiva annuale. I documenti vanno annotati sia nel registro vendite sia in quello acquisti.</p>
+{% if docs %}
+<table>
+  <thead><tr><th>Numero</th><th>Data</th><th>Fornitore</th><th>Fattura originale</th><th class="r">Imponibile</th><th class="r">IVA</th><th>File</th><th>Stato</th></tr></thead>
+  <tbody>
+  {% for d in docs %}
+  <tr class="click" onclick="location='/td17/fatture/{{ d.invoice_id }}'">
+    <td><b>{{ d.numero }}</b></td>
+    <td>{{ d.data|data_it }}</td>
+    <td>{{ d.denominazione }} ({{ d.paese }})</td>
+    <td>{{ d.fatt_numero }} del {{ d.fatt_data|data_it }}</td>
+    <td class="r">{{ d.calc.imponibile|money if d.calc }}</td>
+    <td class="r">{{ d.calc.imposta|money if d.calc }}</td>
+    <td><a href="/td17/doc/{{ d.id }}/xml" onclick="event.stopPropagation()">{{ d.nome_file }}</a></td>
+    <td>{% set st = STATI[d.stato] %}<span class="tag {{ st[1] }}">{{ st[0] }}</span></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">Nessun documento nel {{ anno }}.</p>
+{% endif %}
+{% endblock %}

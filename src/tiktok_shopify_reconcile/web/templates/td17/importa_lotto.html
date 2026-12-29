@@ -1,0 +1,52 @@
+{% extends "td17/base.html" %}
+{% block title %}Fatture caricate · {{ APP_NAME }}{% endblock %}
+{% block td17 %}
+<h1>Fatture caricate il {{ creato }}</h1>
+<p class="muted">
+  {% if da_fare %}Apri ogni documento con <b>Controlla e salva</b>: il modulo è già compilato con i dati letti.
+  Scarta i documenti già registrati o non pertinenti.
+  {% else %}Tutti i documenti sono stati salvati o scartati.{% endif %}
+</p>
+<table>
+  <thead><tr><th>File</th><th>Fornitore</th><th>Numero</th><th>Data</th><th class="num">Totale</th><th>Controllo</th><th></th></tr></thead>
+  <tbody>
+  {% for r in righe %}
+  <tr>
+    <td>{% if r.tok and not r.inv_id and not r.scartato and not r.errore %}<a href="/td17/fatture/importa/{{ r.tok }}/documento" target="_blank">{{ r.nome_file }}</a>{% else %}{{ r.nome_file }}{% endif %}</td>
+    {% if r.inv_id %}
+      <td colspan="5"><span class="tag ok">Salvata</span></td>
+      <td><a href="/td17/fatture/{{ r.inv_id }}">Apri fattura</a></td>
+    {% elif r.scartato %}
+      <td colspan="5"><span class="tag">Scartato</span></td><td></td>
+    {% elif r.errore %}
+      <td colspan="5"><span class="tag err">Non letto</span> {{ r.errore }}</td><td></td>
+    {% else %}
+      <td>{{ r.fornitore or '—' }}{% if r.fornitore_nuovo and r.fornitore %} <span class="tag info">nuovo</span>{% endif %}</td>
+      <td>{{ r.numero or '—' }}</td>
+      <td>{{ r.data|data_it if r.data else '—' }}</td>
+      <td class="num">{{ r.totale or '—' }} {{ r.valuta if r.totale }}</td>
+      <td>
+        {% if r.doppioni %}
+          {% for d in r.doppioni %}<span class="tag err">Già registrata</span>
+            <a href="/td17/fatture/{{ d.id }}">n. {{ d.numero }} del {{ d.data|data_it }}</a> <span class="small muted">({{ d.motivo }})</span><br>{% endfor %}
+        {% endif %}
+        {% for n in r.interni %}<span class="tag warn">Doppione</span> <span class="small">stesso documento di {{ n }}</span><br>{% endfor %}
+        {% if not r.doppioni and not r.interni %}
+          {% if r.mancanti %}<span class="tag warn">Da completare</span> <span class="small muted">{{ r.mancanti|join(', ') }}</span>
+          {% else %}<span class="tag ok">Nuova</span>{% endif %}
+        {% endif %}
+      </td>
+      <td class="actions">
+        <a href="/td17/fatture/nuova?imp={{ r.tok }}">Controlla e salva</a>
+        <form method="post" action="/td17/fatture/importa/{{ r.tok }}/scarta" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button>Scarta</button>
+        </form>
+      </td>
+    {% endif %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p><a href="/td17/fatture/importa">Carica altri documenti</a> · <a href="/td17/fatture">Elenco fatture</a></p>
+{% endblock %}

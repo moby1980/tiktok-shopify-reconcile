@@ -1,0 +1,139 @@
+{% extends "td17/base.html" %}
+{% block title %}Fattura estera · {{ APP_NAME }}{% endblock %}
+{% block td17 %}
+<h1>{{ 'Modifica fattura ' ~ inv.numero if inv.id else 'Registra fattura estera ricevuta' }}</h1>
+{% if estratto %}
+<div class="card estratto {{ 'ok' if not estratto.mancanti else 'warn' }}">
+  <div class="head">
+    <div>
+      <b>Dati letti {{ 'con AI' if estratto.origine == 'ai' else 'dal PDF (lettura locale)' }}</b>
+      da <a href="/td17/fatture/importa/{{ estratto.tok }}/documento" target="_blank">{{ estratto.nome_file }}</a> —
+      {% if estratto.mancanti %}non trovati: <b>{{ estratto.mancanti|join(', ') }}</b>{% else %}tutti i dati principali trovati{% endif %}.
+      Controllare sempre prima di salvare.
+    </div>
+    {% if estratto.origine == 'locale' %}
+      {% if ai %}
+      <form method="post" action="/td17/fatture/importa/{{ estratto.tok }}/ai"
+            onsubmit="return confirm('Il documento verrà inviato al servizio AI di Anthropic per la lettura. Procedere?')">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="{{ 'primary' if estratto.mancanti }}">Leggi con AI</button>
+      </form>
+      {% else %}<span class="muted small">Lettura AI non configurata</span>{% endif %}
+    {% endif %}
+  </div>
+  {% if estratto.avvisi %}<ul class="small">{% for a in estratto.avvisi %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
+  {% if estratto.lotto %}<p class="small"><a href="/td17/fatture/importa/lotto/{{ estratto.lotto }}">← Torna all'elenco dei documenti caricati</a></p>{% endif %}
+</div>
+{% if estratto.doppioni %}
+<div class="flash err">
+  <b>Questa fattura risulta già registrata</b> (se è la stessa fattura il salvataggio viene rifiutato):
+  <ul>{% for d in estratto.doppioni %}
+    <li><a href="/td17/fatture/{{ d.id }}">n. {{ d.numero }} del {{ d.data|data_it }} — {{ d.fornitore }}</a> ({{ d.motivo }})</li>
+  {% endfor %}</ul>
+  <form method="post" action="/td17/fatture/importa/{{ estratto.tok }}/scarta" style="margin-top:8px">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button>Scarta questo documento</button>
+  </form>
+</div>
+{% endif %}
+{% endif %}
+<form method="post" action="/td17/fatture/salva" enctype="multipart/form-data" class="card grid" id="fattura-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if inv.id %}<input type="hidden" name="id" value="{{ inv.id }}">{% endif %}
+  {% if estratto %}<input type="hidden" name="imp" value="{{ estratto.tok }}">{% endif %}
+
+  <label class="span2">Che cosa hai acquistato? *
+    <select name="tipo" id="tipo" required>
+      <option value="">— scegliere —</option>
+      {% for k, t in TIPI.items() %}<option value="{{ k }}" data-nature="{{ t.nature|join(' ') }}" {{ 'selected' if inv.tipo == k }}>{{ t.acquisto }} → {{ k }}</option>{% endfor %}
+      <option value="{{ DOGANA }}">Merce importata da fuori UE (es. Cina) → bolletta doganale, nessun documento</option>
+    </select>
+    <small class="muted">Conta da dove parte la merce, non dove ha sede chi incassa il pagamento.</small>
+  </label>
+  <div class="span2 flash err" id="avviso-dogana" hidden>{{ MSG_DOGANA }}</div>
+  <label class="span2 spunta"><span><input type="checkbox" name="nota_credito" value="1" {{ 'checked' if inv.nota_credito }}> È una nota di credito del fornitore</span>
+    <small class="muted">Gli importi vanno in negativo: se li scrivi positivi, il segno viene cambiato al salvataggio.</small></label>
+
+  <label class="span2">Fornitore *
+    <select name="supplier_id" id="supplier" required>
+      {% if estratto %}<option value="nuovo" data-natura="" {{ 'selected' if inv.supplier_id == 'nuovo' }}>— Nuovo fornitore (dai dati letti) —</option>{% endif %}
+      {% for s in fornitori %}
+      <option value="{{ s.id }}" data-area="{{ s.area }}" data-tipo="{{ s.tipo }}" data-natura="{{ s.natura_default or '' }}"
+              data-aliquota="{{ s.aliquota_default or aliquota_default }}"
+              {{ 'selected' if inv.supplier_id == s.id }}>{{ s.denominazione }} — {{ s.paese }} ({{ s.area }})</option>
+      {% endfor %}
+    </select>
+    {% if not estratto %}<small class="muted"><a href="/td17/fornitori/nuovo">+ nuovo fornitore</a></small>{% endif %}
+  </label>
+  {% if estratto %}
+  {% set nf = estratto.fornitore or {} %}
+  <fieldset class="span2" id="nuovo-fornitore">
+    <legend>Nuovo fornitore (verrà salvato in anagrafica)</legend>
+    <label class="span2">Denominazione * <input name="nf_denominazione" value="{{ nf.denominazione or '' }}" maxlength="80"></label>
+    <label>Paese (ISO) * <input name="nf_paese" value="{{ nf.paese or '' }}" maxlength="2" list="paesi-nf">
+      <datalist id="paesi-nf">{% for c, n in paesi %}<option value="{{ c }}">{{ n }}</option>{% endfor %}</datalist></label>
+    <label>Identificativo fiscale <input name="nf_id_codice" value="{{ nf.id_codice or '' }}" maxlength="30"></label>
+    <label class="span2">Indirizzo <input name="nf_indirizzo" value="{{ nf.indirizzo or '' }}" maxlength="60"></label>
+    <label>Numero civico <input name="nf_numero_civico" value="{{ nf.numero_civico or '' }}" maxlength="8"></label>
+    <label>Città <input name="nf_comune" value="{{ nf.comune or '' }}" maxlength="60"></label>
+    <label>Codice postale <input name="nf_cap" value="{{ nf.cap or '' }}" maxlength="20"></label>
+    <label>Trattamento IVA predefinito
+      <select name="nf_natura">{% for k, v in NATURE.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+    </label>
+  </fieldset>
+  {% endif %}
+  <label>Numero fattura estera * <input name="numero" value="{{ inv.numero or '' }}" required maxlength="20"></label>
+  <label>Data fattura * <input type="date" name="data" value="{{ inv.data or '' }}" required>
+    <small class="muted">Va nel documento come riferimento alla fattura originale.</small></label>
+  <label>Data ricezione * <input type="date" name="data_ricezione" value="{{ inv.data_ricezione or '' }}" required>
+    <small class="muted">È la data del documento per i fornitori UE, per il TD18 e per il TD19 da San Marino.</small></label>
+  <label>Data effettuazione operazione <input type="date" name="data_operazione" value="{{ inv.data_operazione or '' }}">
+    <small class="muted">È la data del documento negli altri casi (se vuota, si usa la data fattura).</small></label>
+
+  <fieldset class="span2">
+    <legend>Valuta</legend>
+    <label>Valuta <input name="valuta" id="valuta" value="{{ inv.valuta or 'EUR' }}" maxlength="3" list="valute"></label>
+    <datalist id="valute"><option>EUR</option><option>USD</option><option>GBP</option><option>CHF</option><option>JPY</option><option>CAD</option><option>AUD</option><option>SEK</option><option>DKK</option><option>NOK</option><option>PLN</option></datalist>
+    <label>Cambio BCE (valuta per 1 EUR) <input name="cambio" id="cambio" value="{{ inv.cambio or '1' }}" inputmode="decimal"></label>
+    <label>Data cambio <input type="date" name="cambio_data" id="cambio_data" value="{{ inv.cambio_data or '' }}"></label>
+    <button type="button" class="btn" id="btn-cambio">Recupera cambio BCE</button>
+    <small class="muted" id="cambio-msg">Il controvalore in EUR si calcola al cambio del giorno di effettuazione (o, in mancanza, della fattura).</small>
+  </fieldset>
+
+  <fieldset class="span2">
+    <legend>Righe (importi nella valuta della fattura)</legend>
+    <table class="righe" id="righe">
+      <thead><tr><th>Descrizione</th><th>Q.tà</th><th>Prezzo unit.</th><th>Natura</th><th>Aliquota %</th><th></th></tr></thead>
+      <tbody>
+      {% for r in righe or [{}] %}
+      <tr>
+        <td><input name="r_desc" value="{{ r.descrizione or '' }}" maxlength="1000"></td>
+        <td><input name="r_qta" value="{{ r.quantita or '1' }}" inputmode="decimal" class="num"></td>
+        <td><input name="r_prezzo" value="{{ r.prezzo or '' }}" inputmode="decimal" class="num"></td>
+        <td><select name="r_natura" class="natura">
+          {% for k, v in NATURE.items() %}<option value="{{ k }}" {{ 'selected' if (r.natura or '') == k }}>{{ k or 'Imponibile' }}</option>{% endfor %}
+        </select></td>
+        <td><input name="r_aliq" value="{{ r.aliquota if r.aliquota is defined else aliquota_default }}" inputmode="decimal" class="num aliq"></td>
+        <td><button type="button" class="link del">✕</button></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <button type="button" class="btn" id="add-riga">+ Riga</button>
+    <small class="muted">Natura: N4 esente (es. commissioni bancarie art. 10), N3.4 non imponibile, N3.5 dichiarazione d'intento, N3.6 deposito IVA, N2.2 non rilevante in Italia. Sono selezionabili solo quelle ammesse per il tipo scelto.</small>
+  </fieldset>
+
+  <label class="span2">Descrizione / note interne <textarea name="note" rows="2">{{ inv.note or '' }}</textarea></label>
+  {% if estratto %}
+  <p class="span2 muted small">Il documento importato ({{ estratto.nome_file }}) verrà allegato alla fattura.</p>
+  {% else %}
+  <label class="span2">PDF fattura originale {% if inv.allegato %}<small class="muted">(già caricato: {{ inv.allegato.split('/')[-1] }} — caricane un altro per sostituirlo)</small>{% endif %}
+    <input type="file" name="allegato" accept=".pdf,.png,.jpg,.jpeg,.xml,.html">
+  </label>
+  {% endif %}
+  <div class="span2 actions">
+    <button class="primary" id="salva">Salva</button>
+    <a href="{{ '/td17/fatture/' ~ inv.id if inv.id else '/td17/fatture' }}">Annulla</a>
+  </div>
+</form>
+{% endblock %}

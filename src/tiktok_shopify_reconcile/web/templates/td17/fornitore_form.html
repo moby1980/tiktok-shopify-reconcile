@@ -1,0 +1,46 @@
+{% extends "td17/base.html" %}
+{% block title %}Fornitore · {{ APP_NAME }}{% endblock %}
+{% block td17 %}
+<h1>{{ sup.denominazione or 'Nuovo fornitore' }}</h1>
+<form method="post" action="/td17/fornitori/salva" class="card grid">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if sup.id %}<input type="hidden" name="id" value="{{ sup.id }}">{% endif %}
+  <label class="span2">Denominazione * <input name="denominazione" value="{{ sup.denominazione or '' }}" required maxlength="80"></label>
+  <label>Paese (codice ISO) *
+    <input name="paese" list="paesi" value="{{ sup.paese }}" required maxlength="2" pattern="[A-Za-z]{2}" id="paese">
+    <datalist id="paesi">{% for c, n in paesi %}<option value="{{ c }}">{{ n }}</option>{% endfor %}</datalist>
+    <small id="area-hint" class="muted"></small>
+  </label>
+  <label>Identificativo fiscale (VAT / Tax ID)
+    <input name="id_codice" value="{{ sup.id_codice or '' }}" maxlength="30" placeholder="es. IE6388047V">
+    <small class="muted">Se assente, nel XML si usa il valore di ripiego delle Impostazioni.</small>
+  </label>
+  <label class="span2">Indirizzo * <input name="indirizzo" value="{{ sup.indirizzo or '' }}" maxlength="60" required></label>
+  <label>Numero civico <input name="numero_civico" value="{{ sup.numero_civico or '' }}" maxlength="8"></label>
+  <label>Codice postale estero <input name="cap" value="{{ sup.cap or '' }}" maxlength="20">
+    <small class="muted">Solo memo: nel XML il CAP estero è sempre 00000.</small></label>
+  <label>Città * <input name="comune" value="{{ sup.comune or '' }}" maxlength="60" required></label>
+  <label>Categoria
+    <select name="categoria">
+      <option value=""></option>
+      {% for c in categorie %}<option {{ 'selected' if sup.categoria == c }}>{{ c }}</option>{% endfor %}
+    </select>
+  </label>
+  <fieldset class="span2">
+    <legend>Trattamento IVA predefinito (proposto sulle nuove fatture)</legend>
+    <label>Natura
+      <select name="natura_default" id="natura_default">
+        {% for k, v in NATURE.items() %}<option value="{{ k }}" {{ 'selected' if (sup.natura_default or '') == k }}>{{ v }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Aliquota IVA %
+      <input name="aliquota_default" value="{{ sup.aliquota_default or '22.00' }}" inputmode="decimal">
+    </label>
+    <small class="muted">Esempio: commissioni bancarie estere → N4 (esente art. 10); domini, hosting, email, SaaS e merce → imponibile 22%.</small>
+  </fieldset>
+  <label class="span2">Note <textarea name="note" rows="2">{{ sup.note or '' }}</textarea></label>
+  <div class="span2 actions">
+    <button class="primary">Salva</button> <a href="/td17/fornitori">Annulla</a>
+  </div>
+</form>
+{% endblock %}

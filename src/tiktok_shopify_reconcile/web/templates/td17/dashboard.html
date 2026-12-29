@@ -1,0 +1,46 @@
+{% extends "td17/base.html" %}
+{% block title %}Scadenze · {{ APP_NAME }}{% endblock %}
+{% block td17 %}
+{% if not config_ok %}
+<div class="flash err">Completare i dati dell'azienda in <a href="/td17/impostazioni">Impostazioni</a> prima di generare i documenti.</div>
+{% endif %}
+<div class="head">
+  <h1>Scadenze</h1>
+  <div><a class="btn" href="/td17/fatture/nuova">+ Inserimento manuale</a> <a class="btn primary" href="/td17/fatture/importa">⇪ Importa fattura (PDF)</a></div>
+</div>
+<div class="kpis">
+  <div class="kpi"><span>Da trasmettere</span><b>{{ da_fare|length }}</b></div>
+  <div class="kpi"><span>Scaduti</span><b class="{{ 'red' if da_fare|selectattr('giorni','lt',0)|list }}">{{ da_fare|selectattr('giorni','lt',0)|list|length }}</b></div>
+  <div class="kpi"><span>Inviati nel {{ anno }}</span><b>{{ inviati_anno }}</b></div>
+</div>
+
+{% if da_fare %}
+<table>
+  <thead><tr><th>Scadenza invio</th><th>Fornitore</th><th>Area</th><th>Fattura</th><th>Tipo</th><th>Data documento</th><th class="r">Totale EUR</th><th>Stato</th></tr></thead>
+  <tbody>
+  {% for f in da_fare %}
+  <tr class="click" onclick="location='/td17/fatture/{{ f.inv.id }}'">
+    <td>
+      {{ f.scadenza|data_it }}
+      {% if f.giorni is not none %}
+        {% if f.giorni < 0 %}<span class="tag err">scaduto da {{ -f.giorni }} gg</span>
+        {% elif f.giorni <= 7 %}<span class="tag warn">tra {{ f.giorni }} gg</span>{% endif %}
+      {% endif %}
+    </td>
+    <td>{{ f.sup.denominazione }}</td>
+    <td><span class="tag">{{ f.area }}</span> {{ f.sup.paese }}</td>
+    <td>{{ f.inv.numero }} del {{ f.inv.data|data_it }}</td>
+    <td>{{ f.inv.tipo }}{% if f.inv.nota_credito %} <span class="tag">nota credito</span>{% endif %}</td>
+    <td>{{ f.data_doc|data_it }}</td>
+    <td class="r">{{ f.calc.totale|money if f.calc else '—' }}</td>
+    <td>{% set st = STATI[f.doc.stato if f.doc else none] %}<span class="tag {{ st[1] }}">{{ st[0] }}</span></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">Nessun documento da trasmettere. 👍</p>
+{% endif %}
+<p class="muted small">Scadenza: giorno 15 del mese successivo alla data del documento (di norma ricezione per UE, effettuazione per extra-UE).
+Per avere l'operazione nelle bozze dei registri IVA precompilati l'AdE consiglia l'invio entro fine mese della data.</p>
+{% endblock %}

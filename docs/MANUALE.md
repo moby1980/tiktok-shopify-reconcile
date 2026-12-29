@@ -186,6 +186,9 @@ Senza queste quattro voci la creazione etichette da Hub non parte.
 | `BANK_OWNER_NAMES` | Nome del titolare sul conto, per i bonifici girati (default: `BIANCHI ENRICO`) |
 | `SMTP_*` e `ACTIVITIES_DIGEST_TO` | Email di riepilogo attività |
 | `TSR_PUBLIC_BASE_URL` | Link nelle email (default `http://127.0.0.1:8765`) |
+| `ANTHROPIC_API_KEY` | Facoltativa: abilita **Leggi con AI** nelle fatture estere |
+| `TD17_AI_MODELLO` | Modello AI (default `claude-opus-5-5`) |
+| `NIXXIS_SECRET_KEY` | Chiave dei cookie di sessione; se manca viene creata in `data/.secret_key` |
 
 ---
 
@@ -199,7 +202,7 @@ Barra in alto:
 | **Carica** | Import file |
 | **Ordini** ▾ | Ordini Shopify, righe articolo, TikTok, GoodBarber, riconciliazione |
 | **Incassi** ▾ | Banca, PayPal, carta, payout Shopify / Klarna / Stripe |
-| **Contabilità** ▾ | Ricevute, Note PN, report incassi, registro corrispettivi |
+| **Contabilità** ▾ | Ricevute, Note PN, report incassi, registro corrispettivi, fatture estere (TD17, TD18, TD19) |
 | **Spedizioni** ▾ | Etichette GLS e monitor tracking |
 | **Attività** | Kanban e reminder |
 | **Cerca reg** | Cerca un reg PN su Banca, Carta e PayPal |
@@ -475,7 +478,9 @@ Dalla scheda: **Apri**, **Scarica**, **Rigenera**, **Fattura**.
 
 ### 16.2 Fattura
 
-Se il cliente chiede fattura: **Fattura**, compila ragione sociale e dati fiscali, genera il PDF. Nello ZIP per il commercialista, se esiste la fattura viene usata quella al posto della ricevuta.
+Se il cliente chiede fattura: pulsante **Fattura** sulla riga dell’ordine. Si apre la fattura elettronica già compilata con i dati dell’ordine (vedi 17.5).
+
+Le vecchie fatture solo in PDF restano consultabili, ma non sono fatture elettroniche: sono elencate in **Fatture ai clienti** per poterle regolarizzare. Nello ZIP delle ricevute, per gli ordini fatturati elettronicamente c’è ancora la ricevuta; le fatture hanno uno ZIP proprio.
 
 ### 16.3 ZIP commercialista
 
@@ -518,6 +523,72 @@ Contiene movimenti, canale di pagamento, REGIVA suggeriti, commissioni e Note PN
 Excel mensile: data ordine, numero, imponibile, IVA 22%, totale. Esclusi ordini annullati e a totale zero. Imponibile = totale ÷ 1,22.
 
 Scegli l’anno → **Scarica Excel**.
+
+### 17.3 Fatture estere (TD17, TD18, TD19)
+
+Menu **Contabilità → Fatture estere (TD17-18-19)**. Registra le fatture dei fornitori esteri e genera l’XML per lo SDI. Regole: [guida AdE v1.9](Guida_compilazione-FE-Esterometro-V_1.9_2024-03-05.pdf), pagine 11-17.
+
+| Che cosa hai acquistato | Documento | Data del documento |
+|---|---|---|
+| Servizi (SaaS, domini, commissioni…) | **TD17** | UE: ricezione; altri: effettuazione |
+| Merce spedita da un altro Paese UE | **TD18** | ricezione |
+| Merce già in Italia, o da San Marino | **TD19** | UE e San Marino: ricezione; altri: effettuazione |
+| Merce importata da fuori UE | nessuno: bolletta doganale | – |
+
+Conta da dove parte la merce, non dove ha sede chi incassa (es. Alibaba “Luxembourg”). Il tipo scelto viene riproposto per lo stesso fornitore.
+
+1. **Impostazioni** (una volta): dati azienda, codice destinatario, formati di numerazione (uno per tipo, tutti diversi).
+2. **Importa fattura (PDF)**: fino a 20 file insieme. Il testo è letto in locale; **Leggi con AI** invia il documento ad Anthropic solo dopo la tua conferma. I doppioni (stesso file, o stesso fornitore, numero e data) vengono segnalati e rifiutati.
+3. **Controlla e salva** indicando che cosa hai acquistato, poi **Genera XML** e scarica il file.
+4. Portale Fatture e Corrispettivi → **Trasmissione** (non “Generazione → Importa”, che scambia fornitore e cliente e dà errore).
+5. Con la ricevuta, compila **Esito SDI**. Un documento inviato o consegnato non si può più rigenerare.
+
+- **Note di credito** del fornitore: spunta la casella nel modulo. Stesso tipo di documento, importi negativi (il segno viene cambiato da solo).
+- Se correggi il tipo dopo aver generato l’XML, il documento prende un numero della serie giusta e il vecchio numero resta libero: fallo solo se non l’hai già trasmesso.
+- Numero e data della fattura originale vanno nel blocco `DatiFattureCollegate`.
+- Se rigeneri, il numero resta uguale e cambia solo il progressivo d’invio: lo SDI scarta due file con lo stesso nome.
+- L’**anno di lavoro** in alto non filtra questa sezione, che ha i propri filtri.
+
+### 17.4 Fatture ricevute (PEC)
+
+Menu **Contabilità → Fatture ricevute (PEC)**. Premi **Aggiorna dalla PEC**: l'hub legge i messaggi del Sistema di Interscambio e salva una copia delle fatture in `data/fatture_pec/`. La casella è aperta in sola lettura: niente viene segnato come letto, spostato o cancellato.
+
+- Vengono letti solo i messaggi **ricevuti dal 1° gennaio 2026**. Una fattura datata dicembre 2025 ma arrivata a gennaio 2026 compare.
+- Ogni aggiornamento dura al massimo circa un minuto; se restano messaggi, premi di nuovo.
+- **Dai fornitori**: gli acquisti. **I miei TD16-TD29**: i documenti che hai emesso tu e che lo SDI ti riconsegna. **Non intestate a noi**: cliente diverso dalla P.IVA nelle impostazioni delle fatture estere.
+- Le note di credito hanno importo negativo e sono sottratte dai totali.
+- **I tuoi TD17/18/19 tornati dallo SDI**: riconosciuti dal numero e dalla data della fattura estera collegata. **Segna come consegnati** aggiorna il registro; quelli trasmessi due volte o con totale diverso non vengono toccati e vanno controllati.
+- Dalla scheda di una fattura scarichi XML, file firmato e allegati. La firma non viene riverificata dall'hub.
+
+Configurazione nel file `.env`: `PEC_IMAP_HOST`, `PEC_IMAP_PORT`, `PEC_USER`, `PEC_PASSWORD`, `PEC_PASSWORD_SCADENZA` (AAAA-MM-GG). Con Aruba serve la **password per programmi di posta** (Sicurezza → Password per programmi di posta), che dura 6 mesi: l'avviso compare 21 giorni prima della data indicata. Prova del collegamento:
+
+```powershell
+.venv\Scripts\python.exe -m tiktok_shopify_reconcile.pec
+```
+
+### 17.5 Fatture ai clienti
+
+Menu **Contabilità → Fatture ai clienti**. Solo clienti italiani (aziende e privati), IVA 22, 10, 5 e 4%. Non gestite: clienti esteri, Pubblica Amministrazione, operazioni esenti o non imponibili.
+
+1. **Impostazioni e invio** (una volta): regime fiscale, REA, capitale, IBAN.
+2. **Nuova fattura**, oppure **Fattura** sulla riga dell’ordine. Completa P.IVA o codice fiscale e codice destinatario o PEC.
+3. **Genera XML**: qui viene assegnato il numero. La serie è unica per fatture e note di credito, e continua quella delle vecchie fatture PDF.
+4. **Invia**: vedi sotto. In alternativa scarica l’XML e caricalo su Fatture e Corrispettivi → Trasmissione.
+5. **Aggiorna esito**: consegnata, non recapitata (valida, ma il cliente va avvisato) o scartata (correggi e rimanda entro 5 giorni, stesso numero e data).
+
+- Termine: 12 giorni dall’operazione. Oltre, l’hub avvisa ma non blocca.
+- Una fattura inviata non si modifica: **Crea nota di credito**, totale o parziale.
+- Se la rete cade durante l’invio, la fattura resta **Invio da verificare**: **Verifica invio** chiede a Openapi se è arrivata, così non parte due volte.
+- Si può eliminare solo una bozza o l’ultimo numero mai trasmesso.
+- Il **registro corrispettivi** include ancora gli ordini fatturati, segnati «Si» nella colonna Fattura: come trattarli va concordato con il commercialista.
+- La **conservazione a norma** (10 anni) non è fatta dall’hub.
+
+**Openapi**, nel file `.env` (poi riavviare l’hub):
+
+- `OPENAPI_SDI_TOKEN`: token creato su openapi.com. Quelli di prova e reale sono diversi.
+- `OPENAPI_SDI_AMBIENTE`: `prova` (predefinito: il file viene controllato ma non arriva allo SDI) oppure `reale`.
+
+Poi **Impostazioni e invio → Prova il collegamento** e, la prima volta, **Abilita la P.IVA all’invio**.
 
 ---
 
@@ -644,6 +715,14 @@ Per unire gli export VC e VS in un unico CSV etichettato:
 tiktok-shopify-import label-shopify-exports --vc C:\path\VC.csv --vs C:\path\VS.csv --out C:\path\ordini_unificati.csv
 ```
 
+### Trasferimento dal vecchio generatore TD17
+
+Già eseguito il 27/12/2026. Il comando copia i dati, li riconfronta e non sovrascrive mai dati esistenti; `--solo-verifica` fa solo il confronto.
+
+```powershell
+python -m tiktok_shopify_reconcile.td17.trasferisci C:\Users\User\projects\generatore-td17\data --solo-verifica
+```
+
 ---
 
 ## 21. Backup
@@ -652,6 +731,7 @@ Il patrimonio dati è:
 
 - `data/reconcile.db`
 - `data/ricevute/`
+- `data/td17/` (PDF delle fatture estere e importazioni in corso)
 - eventuali allegati di Note PN e Attività sotto `data/`
 
 Copia queste cartelle prima di purge, clear, o reimport massivi. Per chiudere un anno, conserva anche gli export originali (CSV, XLSX, PDF).

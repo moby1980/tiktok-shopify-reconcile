@@ -1,0 +1,60 @@
+{% extends "fatture_clienti/base.html" %}
+{% block fc %}
+<h1>{{ TIPI_FC[f.tipo] }}{% if f.numero %} {{ f.numero }}{% endif %}{% if f.ordine %} · ordine {{ f.ordine }}{% endif %}</h1>
+{% if f.tipo == 'TD04' %}<p>Riferita alla fattura {{ f.collegata_numero }} del {{ f.collegata_data|data_it }}. Gli importi vanno indicati <b>positivi</b>.</p>{% endif %}
+<form method="post" action="{{ azione }}" id="fc">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% if f.shopify_order_id %}<input type="hidden" name="shopify_order_id" value="{{ f.shopify_order_id }}">{% endif %}
+<section class="card"><h2>Cliente</h2>
+  <p><label class="spunta"><input type="checkbox" name="privato" value="1" id="privato" {{ 'checked' if f.privato }}><span>Privato senza partita IVA</span></label></p>
+  <div class="grid">
+    <label class="az span2">Ragione sociale <input name="denominazione" value="{{ f.denominazione or '' }}" maxlength="80"></label>
+    <label class="az">Partita IVA <input name="piva" value="{{ f.piva or '' }}" placeholder="11 cifre"></label>
+    <label class="pr">Nome <input name="nome" value="{{ f.nome or '' }}" maxlength="60"></label>
+    <label class="pr">Cognome <input name="cognome" value="{{ f.cognome or '' }}" maxlength="60"></label>
+    <label>Codice fiscale <input name="cf" value="{{ f.cf or '' }}"></label>
+    <label class="span2">Indirizzo e civico <input name="indirizzo" value="{{ f.indirizzo or '' }}" maxlength="60"></label>
+    <label>CAP <input name="cap" value="{{ f.cap or '' }}" maxlength="5"></label>
+    <label>Comune <input name="comune" value="{{ f.comune or '' }}" maxlength="60"></label>
+    <label>Provincia <input name="provincia" value="{{ f.provincia or '' }}" maxlength="2"></label>
+    <label>Codice destinatario <input name="codice_destinatario" value="{{ f.codice_destinatario or '' }}" maxlength="7" placeholder="7 caratteri"></label>
+    <label>PEC <input name="pec" value="{{ f.pec or '' }}"></label>
+  </div></section>
+<section class="card"><h2>Documento</h2><div class="grid">
+    <label>Data <input type="date" name="data" value="{{ f.data or '' }}" required></label>
+    <label>Pagamento <select name="pagamento">{% for k, t in PAGAMENTI.items() %}<option value="{{ k }}" {{ 'selected' if (f.pagamento or '') == k }}>{{ t }}</option>{% endfor %}</select></label>
+    <label class="span2">Causale <input name="causale" value="{{ f.causale or '' }}" maxlength="200"></label>
+  </div></section>
+<section class="card"><h2>Righe</h2>
+  <p><label class="spunta"><input type="checkbox" name="ivati" value="1" {{ 'checked' if f.ivati }}><span>I prezzi comprendono l'IVA</span></label></p>
+  <table class="righe"><thead><tr><th>Descrizione</th><th>Q.tà</th><th>Prezzo</th><th>IVA %</th><th></th></tr></thead><tbody id="righe">
+  {% for r in f.righe or [{}] %}<tr>
+    <td><input name="r_descrizione" value="{{ r.descrizione or '' }}" aria-label="Descrizione"></td>
+    <td><input class="num" name="r_quantita" value="{{ r.quantita or '1' }}" aria-label="Quantità"></td>
+    <td><input class="num" name="r_prezzo" value="{{ r.prezzo or '' }}" aria-label="Prezzo"></td>
+    <td><select name="r_aliquota" aria-label="Aliquota">{% for a in ('22', '10', '5', '4') %}<option {{ 'selected' if (r.aliquota or '22') == a }}>{{ a }}</option>{% endfor %}</select></td>
+    <td><button type="button" class="togli" aria-label="Togli riga">×</button></td></tr>{% endfor %}
+  </tbody></table>
+  <p><button type="button" id="aggiungi">Aggiungi riga</button> <span class="muted small">Per uno sconto aggiungere una riga con prezzo negativo.</span></p>
+</section>
+<p><button class="primary">Salva bozza</button> <a href="/fatture-clienti{{ '/' ~ f.id if f.id }}">Annulla</a></p>
+</form>
+<script>
+(function () {
+  var priv = document.getElementById("privato"), righe = document.getElementById("righe");
+  function mostra() {
+    document.querySelectorAll("#fc .az").forEach(function (e) { e.style.display = priv.checked ? "none" : ""; });
+    document.querySelectorAll("#fc .pr").forEach(function (e) { e.style.display = priv.checked ? "" : "none"; });
+  }
+  priv.addEventListener("change", mostra); mostra();
+  document.getElementById("aggiungi").addEventListener("click", function () {
+    var n = righe.rows[0].cloneNode(true);
+    n.querySelectorAll("input").forEach(function (i) { i.value = i.name === "r_quantita" ? "1" : ""; });
+    righe.appendChild(n); n.querySelector("input").focus();
+  });
+  righe.addEventListener("click", function (e) {
+    if (e.target.classList.contains("togli") && righe.rows.length > 1) e.target.closest("tr").remove();
+  });
+})();
+</script>
+{% endblock %}
